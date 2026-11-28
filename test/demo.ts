@@ -4,7 +4,8 @@
 //   bun test/demo.ts          → http://127.0.0.1:4748
 //   bun test/demo.ts 4747     → on the app's port (quit the app first)
 //   bun test/demo.ts --edge   → adds the edge cases: long text, a usage limit, a stopped
-//                               session, one closed mid-turn, many agents, an idle one
+//                               session, one closed mid-turn, many agents, an idle one,
+//                               and three cloud sessions from a made-up web cache
 //   bun test/demo.ts --hot    → a week running hot: the forecast and its card; --limit, a week used up
 //   bun test/demo.ts --gif    → only four sessions, for docs/demo.gif: a line on stdin plays its story
 //   bun test/demo.ts --anatomy → only three cards, for docs/card-anatomy.png: one needs you,
@@ -27,6 +28,7 @@ import { join } from "node:path";
 import { parseCron, prevRun } from "../cron.ts";
 import { playMod } from "./answer-mod.ts";
 import { DEMO_PAGE_KEY, demoKeyHash, pluginFetch } from "./keys.ts";
+import { madeUpCache, writeCache } from "./cloud-cache.ts";
 
 const args = process.argv.slice(2);
 const PORT = Number(args.find((a) => /^\d+$/.test(a)) ?? 4748);
@@ -317,6 +319,21 @@ if (EDGE) {
   ev(s, now - 80 * MIN, { ev: "UserPromptSubmit", prompt: "Sketch the pricing page FAQ", cwd: project("marketing-site"), tp: tpAdvised });
   closeTurn(s, project("marketing-site"), now - 78 * MIN, "Drafted eight questions with short answers in pricing/faq.md.");
 
+  // A session whose last reply ran in fast mode, with every tag: the model, fast mode, High,
+  // UC and its advisor's circle, so the page test can measure the spaces between all of them.
+  s = id();
+  const tpFast = join(dir, `${s}.jsonl`);
+  rows(tpFast, [
+    { type: "user", message: { content: "Rename the billing helpers" } }, advisorOn(),
+    { type: "assistant", message: { model: "claude-opus-5-5", usage: { speed: "fast" }, content: [{ type: "text", text: "Renamed them and updated the imports." }] } },
+  ]);
+  writeFileSync(join(appDir, "local_fast.json"), JSON.stringify({
+    sessionId: "local_fast", cliSessionId: s, title: "Rename the billing helpers", originCwd: project("web-app"),
+    createdAt: now - 85 * MIN, lastActivityAt: now - 83 * MIN, model: "claude-opus-5-5", effort: "high", sessionSettings: { ultracode: true },
+  }));
+  ev(s, now - 84 * MIN, { ev: "UserPromptSubmit", prompt: "Rename the billing helpers", cwd: project("web-app"), tp: tpFast });
+  closeTurn(s, project("web-app"), now - 83 * MIN, "Renamed the four helpers in billing/ and updated their imports.");
+
   // A usage limit ends the turn with an API error, like a server error does.
   s = id();
   const tpLimit = join(dir, `${s}.jsonl`);
@@ -548,10 +565,18 @@ if (ANATOMY) {
   m.db.close();
 }
 
+// Cloud sessions only with --edge (never in the GIF or the anatomy): three made-up ones and a
+// bridge row, in a fake copy of the Claude app's web cache (test/cloud-cache.ts). The real cache is never read.
+const CLOUD_DEMO = EDGE && !GIF && !ANATOMY;
+const web = join(dir, "claude-web");
+mkdirSync(web, { recursive: true });
+if (CLOUD_DEMO) writeCache(web, madeUpCache(Date.now()));
+
 const server = Bun.spawn(["bun", join(import.meta.dir, "..", "server.ts")], {
   env: {
     ...process.env, CSM_PORT: String(PORT), CSM_DIR: dir,
     CSM_APP_SESSIONS: join(dir, "app"), CSM_PROJECTS: join(dir, "none"),
+    CSM_CLOUD: CLOUD_DEMO ? "1" : "", CSM_CLAUDE_WEB: web,
     CSM_PAGE_KEY_SHA256: process.env.CSM_PAGE_KEY_SHA256 || demoKeyHash(DEMO_PAGE_KEY),
   },
   stdout: "inherit",

@@ -332,6 +332,17 @@
   .card:is(.waiting, .asks, .needs):not(.stale) .tags .tag:is(.rel, [data-show-task]):hover,
   .card:is(.waiting, .asks, .needs):not(.stale):is(.rel-lit, .rel-self) .tags .tag.rel { color: var(--color-on-needs); }
   .top .time { margin-left: auto; }
+  /* A cloud session: a solid cloud after its state's words, in the tag's ink, and in its foot the
+     repository, the branch and, at the right, how old the Claude app's copy of it is. Where there's
+     no state tag (a row of the compact view, the strip, a row of the rest of the week), the cloud
+     sits before the time instead, as an element of its own so the layout motion holds it. */
+  .card .top .tag .cloud-mark { display: inline-flex; margin-left: 2px; opacity: 0.85; }
+  :is(.card, .hrow) :is(.cloud-mark, .cloud-at, .hcloud) svg.i { width: 13px; height: 13px; }
+  :is(.card, .hrow) :is(.cloud-mark, .cloud-at, .hcloud) svg.i path { fill: currentColor; stroke: none; }
+  .card .time .cloud-at { display: none; }
+  .hrow .htime .hcloud { display: inline-flex; align-items: center; flex: none; opacity: 0.85; }
+  .card .tags .tag.br svg.i { width: 12px; height: 12px; }
+  .card .tags .asof { margin-left: auto; flex: none; display: inline-flex; align-items: center; color: var(--meta); font-size: var(--csm-text-meta); white-space: nowrap; }
 
   /* ---------- pins ----------
      A pin at the end of a card's top row, after the time, and at the end of a row: an outline
@@ -416,6 +427,15 @@
     width: 22px; height: 16px; border: 1px solid currentColor; border-radius: 3.5px;
     font-size: 9.5px; line-height: 1; font-weight: 700; letter-spacing: 0.04em; text-indent: 0.04em; /* the spacing after the C, matched before the U: centered */
   }
+  /* Fast mode: the fast forward mark, two filled triangles with no box around them, right after
+     the model, before the effort: its last reply ran in fast mode, as the transcript says. As
+     tall as the model's capitals (8 px), in whole pixels, with a pixel of air on each side: with
+     no box of its own, the 4 px between tags looked tighter beside it. */
+  .card .time .meta .fast {
+    flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+    width: 13px; height: 16px;
+  }
+  .card .time .meta .fast svg { display: block; width: 11px; height: 8px; fill: currentColor; stroke: none; }
   .card .time .meta .eff {
     flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
     min-width: 16px; height: 16px; padding: 0 3px; border-radius: 3.5px; background: currentColor;
@@ -440,6 +460,18 @@
      chip reads closer than its box; about 12 px between the setup and the time, and between the time
      and the pin, whose icon ends on the card's content edge. */
   .card .time .meta .mdl + :is(.eff, .advr) { margin-left: 1.8px; }
+  /* Spaced by eye, not by edges (measured as the mean white between shapes, 2026-11-27). Fast
+     mode's mark belongs to the model: 4 px from its last figure, where the triangles' flat side
+     against the figure's curve reads about 5.5 px, a little more than chip to chip (3 px looked
+     glued to the figure). It ends the model's group,
+     so the next tag sits as far from its tip as from the model (5.8 px): the tip's open wedge
+     reads about 2 px wider, as the figure's curve does. On the model's side, so a card that hides
+     the model doesn't pull the mark out of the row. */
+  .card .time .meta .mdl:has(+ .fast) { margin-right: -1px; }
+  .card .time .meta .fast + :is(.eff, .uc, .advr) { margin-left: 0.8px; }
+  /* The advisor's circle after a box: its curve leaves about 1.5 px more white than a box's side
+     at the same distance, so it sits 1 px closer. */
+  .card .time .meta :is(.eff, .uc) + .advr { margin-left: -1px; }
   .card .top .time .pin-b { margin-left: 5.5px; margin-right: -2.5px; }
   .card .time .msep { width: 3px; } /* a little air between the model and the time, no dot */
   @container (max-width: 259px) { .card .time .meta .mdl { display: none; } }
@@ -448,8 +480,8 @@
     .card .time .meta:not(:has(.uc, .advr)), .card .time .meta:not(:has(.uc, .advr)) + .msep { display: none; }
   }
   .card .time .meta.no-mdl .mdl, .card .time .meta.no-eff :is(.mdl, .eff), .card .time .meta.no-adv :is(.mdl, .eff, .advr) { display: none; }
-  .card .time .meta.no-eff:not(:has(.uc, .advr)), .card .time .meta.no-eff:not(:has(.uc, .advr)) + .msep,
-  .card .time .meta.no-adv:not(:has(.uc)), .card .time .meta.no-adv:not(:has(.uc)) + .msep,
+  .card .time .meta.no-eff:not(:has(.uc, .fast, .advr)), .card .time .meta.no-eff:not(:has(.uc, .fast, .advr)) + .msep,
+  .card .time .meta.no-adv:not(:has(.uc, .fast)), .card .time .meta.no-adv:not(:has(.uc, .fast)) + .msep,
   .card .time .meta.no-meta, .card .time .meta.no-meta + .msep { display: none; }
 
   /* ---------- answers: a question's buttons at the card's foot ----------
@@ -461,7 +493,12 @@
   .card .a-b { box-sizing: border-box; flex: 0 1 auto; min-width: 0; height: 22px; padding: 0 9px; display: inline-flex; align-items: center; gap: 4px;
     border-radius: var(--radius-element); font-size: var(--csm-text-meta); line-height: 22px; font-weight: var(--font-weight-medium); white-space: nowrap;
     transition: background-color var(--duration-fast) var(--ease-standard); }
-  .card .a-b > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .card .a-b > span:not(.oi) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* While Last 7 Days moves, its layout motion holds every element of a card where it was and
+     lets loose icons and text flow, so in a row of elements none may be loose: the time's icon
+     and words, an answer's open icon and a row's time each sit in their own element. */
+  .card .time > .ago { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+  .card .a-b > .oi { display: inline-flex; flex: none; }
   .card .a-b svg.i { width: 12px; height: 12px; flex: none; opacity: 0.8; }
   .ans .pri { flex: 0 0 auto; max-width: 62%; background: var(--color-accent); color: var(--color-on-accent); }
   .ans .pri:hover { background: var(--color-accent-hover); }
@@ -483,14 +520,18 @@
      it follows the card. It holds the words as they come, then a text box to fix them and
      send. The card under it doesn't change. Five bars beside "Listening" follow the mic's
      level, calmly, in transform only; Reduce Motion keeps only their color. */
-  .card .mic-b { order: 99; flex: none; margin-left: auto; box-sizing: border-box; width: 24px; height: 22px; display: inline-flex; align-items: center; justify-content: center;
+  .card :is(.mic-b, .type-b) { order: 99; flex: none; margin-left: auto; box-sizing: border-box; width: 24px; height: 22px; display: inline-flex; align-items: center; justify-content: center;
     border-radius: var(--radius-element); background: var(--color-fill-strong); color: var(--color-text-primary); transition: background-color var(--duration-fast) var(--ease-standard); }
-  .card .mic-b:hover { background: var(--color-fill-strong-hover); }
+  .card :is(.mic-b, .type-b):hover { background: var(--color-fill-strong-hover); }
   /* Its answers, the mic and the tags that open something are .ctl: they press themselves, not
      the card (the design system's rule). */
-  .card .mic-b.on, .card .mic-b.on:hover { background: var(--color-accent); color: var(--color-on-accent); }
-  .card .mic-b svg.i { width: 14px; height: 14px; }
-  .card .mic-b:focus-visible, .dict :is(.d-b, .d-edit):focus-visible { outline: 2px solid var(--color-text-accent); outline-offset: 1px; }
+  .card :is(.mic-b, .type-b).on, .card :is(.mic-b, .type-b).on:hover { background: var(--color-accent); color: var(--color-on-accent); }
+  .card :is(.mic-b, .type-b) svg.i { width: 14px; height: 14px; }
+  /* Write an answer: the pencil, just before the mic, with the mic's look. The two go together
+     at the end of the foot, 4 px apart, whatever spacing the row they're in has. */
+  .card .say-b { order: 99; flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
+  .card .say-b > :is(.mic-b, .type-b) { margin-left: 0; }
+  .card :is(.mic-b, .type-b):focus-visible, .dict :is(.d-b, .d-edit):focus-visible { outline: 2px solid var(--color-text-accent); outline-offset: 1px; }
   /* On the amber card (what needs you): only its two inks, black and amber. The first answer and
      the mic are black with amber words, the second answer is plain black words, and the mic
      in use wears a black ring 2 px out. */
@@ -500,11 +541,17 @@
   .card:is(.waiting, .asks, .needs):not(.stale) .ans .sec:hover { background: #0000001F; }
   .card:is(.waiting, .asks, .needs):not(.stale) .sentline .a-b { background: #0000001C; color: var(--color-on-needs); }
   .card:is(.waiting, .asks, .needs):not(.stale) .sentline .a-b:hover { background: #0000002B; }
-  .card:is(.waiting, .asks, .needs):not(.stale) .mic-b { background: var(--color-on-needs); color: var(--color-needs); }
-  .card:is(.waiting, .asks, .needs):not(.stale) .mic-b:hover { background: var(--color-on-needs-hover); }
+  .card:is(.waiting, .asks, .needs):not(.stale) :is(.mic-b, .type-b) { background: var(--color-on-needs); color: var(--color-needs); }
+  .card:is(.waiting, .asks, .needs):not(.stale) :is(.mic-b, .type-b):hover { background: var(--color-on-needs-hover); }
   /* Pressed, an amber card's mic keeps its look, with no ring: the drawer open under the card shows it listens. */
-  .card:is(.waiting, .asks, .needs):not(.stale) .mic-b.on, .card:is(.waiting, .asks, .needs):not(.stale) .mic-b.on:hover { background: var(--color-on-needs); color: var(--color-needs); }
-  .card:is(.waiting, .asks, .needs):not(.stale) :is(.ans .a-b, .mic-b):focus-visible { outline-color: var(--color-on-needs); }
+  .card:is(.waiting, .asks, .needs):not(.stale) :is(.mic-b, .type-b).on, .card:is(.waiting, .asks, .needs):not(.stale) :is(.mic-b, .type-b).on:hover { background: var(--color-on-needs); color: var(--color-needs); }
+  .card:is(.waiting, .asks, .needs):not(.stale) :is(.ans .a-b, .mic-b, .type-b):focus-visible { outline-color: var(--color-on-needs); }
+  /* The pencil is the second of the two, as a second answer is: no fill at rest, only where you
+     point at it or while its drawer is out; the mic keeps its fill. */
+  .card .type-b { background: none; }
+  .card :is(.type-b:hover, .type-b.on, .type-b.on:hover) { background: var(--color-fill-strong); color: var(--color-text-primary); }
+  .card:is(.waiting, .asks, .needs):not(.stale) .type-b { background: none; color: var(--color-on-needs); }
+  .card:is(.waiting, .asks, .needs):not(.stale) :is(.type-b:hover, .type-b.on, .type-b.on:hover) { background: #0000001F; color: var(--color-on-needs); }
   .content { position: relative; } /* the composer is placed in it */
   /* The composer is the design system's drawer (.pop.anchored.drawer) from under its card,
      which is .lifted while it's out and while it slides back. */
@@ -512,17 +559,25 @@
   .dict .d-head, .dict .d-row { flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; font-size: var(--csm-text-meta); }
   .dict .d-head { height: 20px; }
   .dict .d-row { height: 22px; color: var(--meta); }
+  /* As tall as the card next to it in its column and the gap before it (placeDict sets
+     --dict-h), so it covers that card flush, below or above; the words or the text box take
+     what's left. It grows past that only when what it holds needs more. */
+  .dict > .drawer-in { box-sizing: border-box; min-height: var(--dict-h, 0px); }
+  /* The text box and its actions are two groups: 12 px between them, so the box's focus ring
+     (2 px out, 1 px off) still leaves 9 px above the buttons; its heading sits 8 px above it. */
+  .dict .d-edit + .d-row { margin-top: 6px; }
+  .dict .d-head + .d-edit { margin-top: 2px; }
   .dict .d-say { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-primary); font-weight: var(--font-weight-medium); }
   .dict .d-say.note { color: var(--color-text-orange); }
   .dict .d-head > svg.i { flex: none; width: 13px; height: 13px; color: var(--color-text-orange); }
   .dict .d-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .dict .d-words { flex: none; height: calc(var(--csm-lh-body) * 3); overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end;
+  .dict .d-words { flex: 1 0 calc(var(--csm-lh-body) * 3); height: auto; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end;
     font-size: var(--csm-text-body); line-height: var(--csm-lh-body); color: var(--color-text-primary); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
   .dict .d-words .wait { color: var(--meta); }
   /* Older words leave at the top through a short fade, never as half a line. */
   .dict.listening .d-words, .dict.stopping .d-words { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px); mask-image: linear-gradient(to bottom, transparent, #000 14px); }
   .dict.error .d-words { height: auto; max-height: calc(var(--csm-lh-body) * 7); justify-content: flex-start; overflow-y: auto; }
-  .dict .d-edit { flex: none; box-sizing: border-box; width: 100%; height: calc(var(--csm-lh-body) * 4 + 6px); margin: 0; padding: 3px 6px; resize: none; border: 0; border-radius: var(--radius-element);
+  .dict .d-edit { flex: 1 0 calc(var(--csm-lh-body) * 2 + 6px); box-sizing: border-box; width: 100%; height: auto; margin: 0; padding: 3px 6px; resize: none; border: 0; border-radius: var(--radius-element);
     background: #00000040; color: var(--color-text-primary); font: inherit; font-size: var(--csm-text-body); line-height: var(--csm-lh-body); user-select: text; -webkit-user-select: text; }
   /* Whole pixels, so the bars and the gaps between them come out even on a 1× screen too. */
   .dict .d-wave { --lvl: 0; flex: none; display: inline-flex; align-items: center; gap: 2px; height: 14px; color: var(--color-text-primary); }
@@ -544,8 +599,8 @@
   .dict .d-b.sec { background: var(--color-fill-strong); color: var(--color-text-primary); }
   .dict .d-b.sec:hover { background: var(--color-fill-strong-hover); }
   /* Under an amber card its Send turns the card's pair over: amber with black words. */
-  html:has(.card:is(.waiting, .asks, .needs):not(.stale) .mic-b.on) .dict .d-b.pri { background: var(--color-needs); color: var(--color-on-needs); font-weight: 600; }
-  html:has(.card:is(.waiting, .asks, .needs):not(.stale) .mic-b.on) .dict .d-b.pri:hover { background: var(--color-needs-hover); }
+  html:has(.card:is(.waiting, .asks, .needs):not(.stale) :is(.mic-b, .type-b).on) .dict .d-b.pri { background: var(--color-needs); color: var(--color-on-needs); font-weight: 600; }
+  html:has(.card:is(.waiting, .asks, .needs):not(.stale) :is(.mic-b, .type-b).on) .dict .d-b.pri:hover { background: var(--color-needs-hover); }
   .dict .d-b[aria-disabled="true"] { opacity: 0.6; cursor: default; }
   /* Under the words while it listens: the closing phrase that sends, or, once you said it
      (the head then says Sending…), a thin bar that fills for the 1.2 s you have to talk on or press Esc. */
@@ -642,9 +697,13 @@
     .card.stale.asks, .card.stale.waiting { --dot: color-mix(in srgb, var(--color-text-orange) 55%, transparent); }
     .card.stale.error { --dot: color-mix(in srgb, var(--color-text-red) 55%, transparent); }
     .card::before { content: ""; grid-column: 1; grid-row: 1; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--dot); }
-    .card > .top { display: contents; }
+    /* The top line keeps a box of its own in the row's third column, holding only the time: with
+       display: contents, Last 7 Days' layout motion placed its parts by a box that isn't there,
+       and the time and the pin jumped 16 px while the cards glided. */
+    .card > .top { grid-column: 3; grid-row: 1; height: auto; }
+    .card > .top > .time { line-height: 17px; }
     .card > .top > .tag { display: none; } /* the state reads in the row's tint and dot, and VoiceOver says it */
-    .card > .top > .time { grid-column: 3; grid-row: 1; line-height: 17px; }
+    .card .time .cloud-at { display: inline-flex; align-items: center; margin-right: 5px; opacity: 0.85; } /* the state's cloud, now that its tag is gone */
     .card > .top > .time > :is(.meta, .msep) { display: none; } /* a row keeps the model to its time's tooltip */
     .card > .title { grid-column: 2; grid-row: 1; margin: 0; font-size: 13px; line-height: 17px; -webkit-line-clamp: 2; }
     .card > .detail { grid-column: 2 / 4; grid-row: 2; margin-top: 2px; font-size: var(--csm-text-body); line-height: var(--csm-lh-body); }
@@ -674,12 +733,12 @@
     .wstrip .ws-fig { font-size: 22px; line-height: 24px; }
     .card { padding: 9px 10px; column-gap: 8px; }
     .card > .tags, .card:has(.bar) > .tags { display: none; }
-    .card > .top > .time { grid-column: 2; grid-row: 2; margin: 2px 0 0; justify-self: start; }
+    .card > .top { grid-column: 2; grid-row: 2; margin: 2px 0 0; justify-self: start; }
     .card > .title { grid-column: 2 / 4; }
     .card > .detail { grid-column: 2 / 4; grid-row: 3; }
     .card > .bar, .card > .ans, .card > .sentline { grid-row: 4; }
     /* The tags go, and only the mic stays on their line. */
-    .card > .tags:has(.mic-b) { display: flex; grid-row: 4; } /* under the detail, not over it */
+    .card > .tags:has(.mic-b, .type-b) { display: flex; grid-row: 4; } /* under the detail, not over it */
     .card > .tags:has(.mic-b) > .tag { display: none; }
     .dict .d-lang, .dict .d-hint { display: none; }
     .hrow { grid-template-columns: 16px minmax(0, 1fr); padding: 8px 10px; }
@@ -764,6 +823,38 @@
   };
 
   const $content = document.getElementById("content");
+  // A bug hunt: the list sometimes seems to scroll on its own. Each scroll of the list that no
+  // wheel, key, touch or press made in the 0.7 s before goes into this window's local storage
+  // (csm-scroll-log, the last 40), with numbers only: when, from where to where, the list's
+  // height before and after, and what the page itself did in the 1.5 s before (an update, a
+  // glide, a view, a filter, the drawer). Nothing else, and nothing leaves the Mac. Off unless the
+  // app turns it on (defaults write com.creativecontext.ClaudeSessionMonitor scrollLog -bool true),
+  // which sets window.__csmScrollLog before this script runs; without it no listener is attached
+  // and nothing is measured.
+  const scrollOn = window.__csmScrollLog === true;
+  const scrollWhy = { at: -1e9, why: "", h: 0 };
+  // Called as the page starts something that may move the list: its height then is the "before".
+  const scrollCause = (why) => { if (scrollOn) { scrollWhy.at = performance.now(); scrollWhy.why = why; scrollWhy.h = $content.scrollHeight; } };
+  if (scrollOn) {
+    let userAt = -1e9, lastTop = $content.scrollTop;
+    const mark = () => { userAt = performance.now(); };
+    for (const ev of ["wheel", "pointerdown", "touchstart", "keydown"]) addEventListener(ev, mark, { capture: true, passive: true });
+    addEventListener("resize", () => scrollCause("resize"));
+    $content.addEventListener("scroll", () => {
+      const now = performance.now(), top = $content.scrollTop, h = $content.scrollHeight;
+      if (Math.abs(top - lastTop) >= 2 && now - userAt > 700) {
+        const e = { t: new Date().toLocaleTimeString("en-US", { hour12: false }), from: Math.round(lastTop), to: Math.round(top), h0: Math.round(scrollWhy.h || h), h: Math.round(h),
+          box: $content.clientHeight, did: now - scrollWhy.at < 1500 ? `${scrollWhy.why} ${Math.round(now - scrollWhy.at)} ms before` : "",
+          view, drawer: dict?.phase ?? "", held: Boolean(held), focused: document.hasFocus(), inside: appInside };
+        try {
+          const log = JSON.parse(localStorage.getItem("csm-scroll-log") || "[]");
+          log.push(e);
+          localStorage.setItem("csm-scroll-log", JSON.stringify(log.slice(-40)));
+        } catch {}
+      }
+      lastTop = top;
+    }, { passive: true });
+  }
   const $banner = document.getElementById("banner");
   const $week = document.getElementById("week");
   const $history = document.getElementById("history");
@@ -976,6 +1067,7 @@
       ? `${ICON.listChecks}<span class="txt"><span class="sub">Step ${s.plan.index} of ${s.plan.total} ·</span> <span class="cur">${esc(s.plan.current)}</span></span>` : "";
     const agent = busiest(s);
 
+    if (isCloud(s)) return wrap(esc(s.cloud?.words || ""));
     if (s.kind === "task") {
       const why = blockedWhy(s.blocked);
       return wrap(`<b>${esc(`Didn't run ${when(s.blocked.since)}.`)}</b> ${esc(why[0].toUpperCase() + why.slice(1))}.`);
@@ -1019,6 +1111,33 @@
 
   // When its workflow or its first agent started, for "agents · 12m".
   const agentsSince = (s) => s.workflows?.[0]?.startedAt ?? Math.min(...(s.agents || []).map((a) => a.startedAt || Date.now()));
+
+  // A cloud session, from the Claude app's cache (kind "cloud"): read only. It opens in the
+  // Claude app, and has no pin, answers, mic or folder on this Mac.
+  const isCloud = (s) => s.kind === "cloud";
+  const CLOUD_MARK = `<span class="cloud-mark" aria-hidden="true">${ICON.cloud}</span>`;
+  // When the Claude app last synced the list it came from: "Synced 3m ago", in the cards' own
+  // time words; a cache left from days ago says so.
+  function asOfWords(c) {
+    if (!c?.asOf) return "";
+    const a = ago(c.asOf);
+    return a === "now" ? "Synced just now" : `Synced ${a}`;
+  }
+  const CLOUD_MODE = { auto: "Auto mode", default: "Asks before it acts" };
+  const CLOUD_ORIGIN = { ios: "Started in the mobile app", desktop_app: "Started in the Mac app" };
+  function cloudTip(s) {
+    const c = s.cloud || {};
+    const how = [CLOUD_MODE[c.mode], CLOUD_ORIGIN[c.origin]].filter(Boolean).join(" · ");
+    return [`A cloud session${c.repoFull ? ` in ${c.repoFull}` : ""}`, how, "", "Opens in the Claude app"].filter((x, i) => x || i === 2).join("\n");
+  }
+  const cloudWords = (s) => (isCloud(s) ? [s.cloud?.repo ? `in ${s.cloud.repo}` : "No repo", s.cloud?.branch ? `on ${s.cloud.branch}` : "", asOfWords(s.cloud)] : []);
+  // Its foot: the repository (or No repo), the branch, and how old that is at the right.
+  function cloudFoot(s) {
+    const c = s.cloud || {};
+    const repo = c.repo ? tag(`${ICON.folder}<span>${esc(c.repo)}</span>`, "name", c.repoFull || c.repo) : tag("<span>No repo</span>", "norepo");
+    const branch = c.branch ? tag(`${ICON.branch}<span>${esc(c.branch)}</span>`, "name br", c.branch) : "";
+    return `<div class="tags">${repo}${branch}<span class="asof" title="When the Claude app last synced it">${asOfWords(c)}</span></div>`;
+  }
 
   function tags(s) {
     const out = [];
@@ -1076,7 +1195,7 @@
     return `<div class="ans">${s.answers.map((a, i) => {
       const opens = Boolean(a.app) || !s.canAnswer;
       const tip = a.app ? "Only the Claude app can do this" : !s.canAnswer ? "Opens the session: answer there" : `Answer “${a.label}”${i ? "" : " (⌘↩)"}`;
-      return `<span class="a-b ctl ${i ? "sec" : "pri"}${opens ? " opens" : ""}" data-answer="${i}" title="${esc(tip)}"><span>${esc(a.label)}</span>${opens ? ICON.open : ""}</span>`;
+      return `<span class="a-b ctl ${i ? "sec" : "pri"}${opens ? " opens" : ""}" data-answer="${i}" title="${esc(tip)}"><span>${esc(a.label)}</span>${opens ? `<span class="oi">${ICON.open}</span>` : ""}</span>`;
     }).join("")}${micHtml(s)}</div>`;
   }
   // VoiceOver: what the answers are, and what a click or ⌘↩ does with the first.
@@ -1156,7 +1275,7 @@
   const canMic = (s) => Boolean(dictBridge()) && s.canSay === true && s.kind !== "task" && !sentOf(s);
   // The mic's on state is set on it in place (syncMic), so the card's markup is the same whether you dictate or not.
   const micHtml = (s) => (canMic(s)
-    ? `<span class="mic-b ctl" role="button" tabindex="0" data-mic aria-haspopup="dialog" aria-expanded="false" aria-label="Dictate an answer" title="Dictate an answer">${ICON.mic}</span>` : "");
+    ? `<span class="say-b"><span class="type-b ctl" role="button" tabindex="0" data-type aria-haspopup="dialog" aria-expanded="false" aria-label="Write an answer" title="Write an answer">${ICON.pencil}</span><span class="mic-b ctl" role="button" tabindex="0" data-mic aria-haspopup="dialog" aria-expanded="false" aria-label="Dictate an answer" title="Dictate an answer">${ICON.mic}</span></span>` : "");
   const DICT_ERRORS = {
     denied: "Dictation needs the microphone and speech recognition. Allow this app for both in System Settings, under Privacy & Security.",
     unavailable: "Dictation isn't ready for this language. Download it in System Settings, under Keyboard, Dictation.",
@@ -1171,14 +1290,15 @@
   const micOf = (sid) => cards.get(sid)?.querySelector("[data-mic]") ?? null;
   let dictUnder = null; // the card whose drawer is sliding back under it
   function syncMic() {
-    for (const m of $content.querySelectorAll("[data-mic]")) {
+    for (const m of $content.querySelectorAll("[data-mic], [data-type]")) {
       const sid = m.closest("[data-sid]")?.dataset.sid;
-      const on = Boolean(dict) && sid === dict.sid;
+      const mine = Boolean(dict) && sid === dict.sid; // its card's composer is out
+      const on = mine && (m.dataset.type !== undefined) === Boolean(dict.typed);
       if (m.classList.contains("on") !== on) m.classList.toggle("on", on);
-      const under = !on && sid === dictUnder;
+      const under = !mine && sid === dictUnder;
       if (m.classList.contains("under") !== under) m.classList.toggle("under", under);
       const card = m.closest(".card"); // over its drawer while it's out or sliding back
-      if (card && card.classList.contains("lifted") !== (on || under)) card.classList.toggle("lifted", on || under);
+      if (card && card.classList.contains("lifted") !== (mine || under)) card.classList.toggle("lifted", mine || under);
       if (m.getAttribute("aria-expanded") !== String(on)) m.setAttribute("aria-expanded", String(on));
     }
   }
@@ -1203,11 +1323,11 @@
       dictEl = document.createElement("div");
       dictEl.id = "dict";
       dictEl.setAttribute("role", "dialog");
-      dictEl.setAttribute("aria-label", "Dictate an answer");
       dictEl.style.transition = "none"; // placed and measured first, then it slides out (dictPhase)
       $content.append(dictEl);
     }
-    dictEl.className = `pop anchored drawer dict ${d.phase}${dictEl.classList.contains("open") ? " open" : ""}${dictEl.classList.contains("above") ? " above" : ""}`;
+    dictEl.setAttribute("aria-label", d.typed ? "Write an answer" : "Dictate an answer");
+    dictEl.className = `pop anchored drawer dict ${d.phase}${d.typed ? " typed" : ""}${dictEl.classList.contains("open") ? " open" : ""}${dictEl.classList.contains("above") ? " above" : ""}`;
     const [short, long] = LANGS[d.lang] || LANGS["en-US"];
     const lang = `<span class="d-lang" title="${esc(`Dictating in ${long}. Change the language in the menu bar menu.`)}">${short}</span>`;
     const cancel = dictBtn("cancel", "Cancel", "sec", "Cancel (Esc)");
@@ -1226,7 +1346,7 @@
       // Sending, or back after a send that didn't go through: the words in a box, to fix and send again.
       const head = d.note ? `<span class="d-say note" role="alert">${esc(d.note)}</span>` : `<span class="d-say">Your answer</span>`;
       dictEl.innerHTML = `<div class="drawer-in"><div class="d-head">${head}</div>
-        <textarea class="d-edit" rows="4" maxlength="1000" spellcheck="true" aria-label="Your answer, to fix before you send it"></textarea>
+        <textarea class="d-edit" rows="4" maxlength="1000" spellcheck="true" placeholder="${d.typed ? "Write your answer…" : ""}" aria-label="${d.typed ? "Your answer" : "Your answer, to fix before you send it"}"></textarea>
         <div class="d-row"><span class="d-hint">Return sends</span>${cancel}${dictBtn("send", d.phase === "sending" ? "Sending…" : "Send", "pri", "Send to the session (Return)", d.phase === "sending" ? ' aria-disabled="true"' : "")}</div></div>`;
       const ta = dictEl.querySelector("textarea");
       ta.value = d.text;
@@ -1297,10 +1417,11 @@
     clearTimeout(dict.armed);
     dict.armed = 0;
   }
-  // On each update while it listens: armed when the words end with the phrase, disarmed when they don't.
+  // On each update while it listens: armed when the words heard end with the phrase, disarmed
+  // when they don't. Only what you said counts, never the words written before it.
   function armDict() {
     if (!dict) return;
-    const on = dict.phase === "listening" && endsWithPhrase(dict.text, dict.lang);
+    const on = dict.phase === "listening" && endsWithPhrase(dict.said || "", dict.lang);
     if (on === Boolean(dict.armed)) return;
     if (!on) return disarmDict();
     const d = dict;
@@ -1326,16 +1447,39 @@
     const cr = card.getBoundingClientRect();
     const box = $content.getBoundingClientRect();
     const tuck = parseFloat(getComputedStyle(card).borderBottomLeftRadius) || 0;
-    const w = Math.round(cr.width);
+    // Its card's own edges, fractions included: rounded, it stuck out up to a pixel past the
+    // card's side in a column that doesn't start on a whole pixel.
+    const w = cr.width;
     dictEl.style.setProperty("--pop-w", `${w}px`);
-    const h = dictEl.querySelector(".drawer-in")?.offsetHeight || 0;
+    // It ends flush with a card's far edge in its column, on the side it opens to: the next
+    // card's, or a farther one's when what it holds needs more room than the next card gives
+    // (one column has short cards of their own heights). With no card there, as far as one
+    // like its own would reach, or what it holds.
+    const gap = parseFloat(getComputedStyle(card.parentElement ?? card).rowGap) || 0;
+    const inner = () => dictEl.querySelector(".drawer-in")?.getBoundingClientRect().height || 0;
+    dictEl.style.setProperty("--dict-h", "0px");
+    const need = inner(); // what it holds, at its least
+    const span = (down) => {
+      const edges = [];
+      for (const k of card.parentElement?.children ?? []) {
+        if (k === card || !k.classList.contains("card") || "leaving" in k.dataset || !k.getClientRects().length) continue;
+        const r = k.getBoundingClientRect();
+        if (Math.abs(r.left - cr.left) > 1 || (down ? r.top < cr.bottom - 1 : r.bottom > cr.top + 1)) continue;
+        edges.push((down ? r.bottom - cr.bottom : cr.top - r.top) + tuck);
+      }
+      edges.sort((a, b) => a - b);
+      return edges.find((e) => e >= need - 0.5) ?? Math.max(need, cr.height + gap + tuck);
+    };
+    dictEl.style.setProperty("--dict-h", `${span(true)}px`);
+    let h = inner();
     const below = box.bottom - cr.bottom, above = cr.top - box.top;
     const up = decide || !dictEl.dataset.side ? below < h - tuck + 4 && (above >= h - tuck + 4 || above > below) : dictEl.dataset.side === "up";
+    if (up) { dictEl.style.setProperty("--dict-h", `${span(false)}px`); h = inner(); }
     dictEl.dataset.side = up ? "up" : "down";
     const foot = cr.top + tuck; // above the card: where its foot stays
-    const top = Math.round((up ? foot - (dictEl.classList.contains("open") ? h : 0) : cr.bottom - tuck) - box.top + $content.scrollTop);
+    const top = (up ? foot - (dictEl.classList.contains("open") ? h : 0) : cr.bottom - tuck) - box.top + $content.scrollTop;
     dictEl.classList.toggle("above", up);
-    dictEl.style.left = `${Math.round(cr.left - box.left + $content.scrollLeft)}px`;
+    dictEl.style.left = `${cr.left - box.left + $content.scrollLeft}px`;
     dictEl.style.top = `${top}px`;
     dictEl.style.setProperty("--h", `${h}px`);
   }
@@ -1357,6 +1501,7 @@
   // A new phase: the composer made anew, placed, and the keyboard where it's needed next.
   function dictPhase(phase, more = {}) {
     if (!dict) return;
+    scrollCause(`drawer ${phase}`);
     // Back to the text box after a send: the Return that sent them must not send them again.
     if (phase === "review" && dict.phase !== "review") dict.reviewAt = performance.now();
     if (phase !== "listening") disarmDict();
@@ -1382,9 +1527,12 @@
     if (!dictBridge() || !s || !canMic(s)) return;
     // One card at a time: the app ends one that listens elsewhere, and a composer on another card goes.
     if (dict && dict.sid !== sid) closeDict();
+    // Words already written in its box stay, and what you say goes after them. Only written ones:
+    // a retry or a second start of a dictation begins empty.
+    const before = dict?.sid === sid && dict.typed ? (dict.text || "").replace(/\s+/g, " ").trim() : "";
     disarmDict();
     hidePop(); // one popover at a time
-    dict = { sid, since: s.since, phase: "listening", text: "", level: 0, lang: dictLang };
+    dict = { sid, since: s.since, phase: "listening", text: before, before, said: "", level: 0, lang: dictLang };
     if (!held) held = new Map(weekOrder); // the cards hold still while you dictate
     try { dictBridge().postMessage({ cmd: "start", sid }); } catch { return dictPhase("error", { error: "failed" }); }
     dictPhase("listening");
@@ -1396,11 +1544,32 @@
     try { dictBridge()?.postMessage({ cmd: "stop" }); } catch {}
     dictPhase("stopping");
   }
+  // The pencil: the same drawer, straight to its text box, empty, to write the answer. From a
+  // dictation on that card it takes the words heard so far, to fix and send (the app stops
+  // listening). Pressed again, it closes, as the mic does.
+  function startType(sid) {
+    const s = live.get(sid);
+    if (!s || !canMic(s)) return;
+    if (dict?.sid === sid && dict.typed) return endDict();
+    let text = "";
+    if (dict?.sid === sid) {
+      if ((dict.phase === "listening" || dict.phase === "stopping") && !dict.heard) { try { dictBridge()?.postMessage({ cmd: "cancel" }); } catch {} }
+      text = dict.phase === "error" && dict.error !== "moved" ? "" : dict.text || "";
+    } else if (dict) closeDict();
+    disarmDict();
+    hidePop(); // one popover at a time
+    if (dict?.sid === sid) Object.assign(dict, { typed: true, text, heard: false, viaPhrase: false });
+    else dict = { sid, since: s.since, phase: "review", text, level: 0, lang: dictLang, typed: true };
+    if (!held) held = new Map(weekOrder); // the cards hold still while you write
+    dictPhase("review");
+    announceDict("Write your answer. Return sends it, Escape closes.");
+  }
   // The composer goes, and the mic it came from is off again.
   // Sent, canceled or closed, the drawer slides back under its card, then goes; the cards
   // stay where they are until it's gone.
   const DICT_OUT = 180;
   function closeDict() {
+    scrollCause("drawer closed");
     disarmDict();
     const was = dict?.sid;
     dict = null;
@@ -1419,18 +1588,19 @@
   }
   function endDict(focusBack = true) {
     if (!dict) return;
-    const sid = dict.sid;
+    const sid = dict.sid, typed = dict.typed;
     if ((dict.phase === "listening" || dict.phase === "stopping") && !dict.heard) { try { dictBridge()?.postMessage({ cmd: "cancel" }); } catch {} }
     const hadFocus = dictEl?.contains(document.activeElement);
     closeDict();
     render();
-    if (focusBack || hadFocus) (micOf(sid) ?? cards.get(sid))?.focus({ preventScroll: true });
+    const from = typed ? cards.get(sid)?.querySelector("[data-type]") : micOf(sid);
+    if (focusBack || hadFocus) (from ?? cards.get(sid))?.focus({ preventScroll: true });
   }
   // From the app's final words (stopping) or from the text box after a send that failed (review).
   async function sendDict() {
     if (dict?.phase !== "review" && !(dict?.phase === "stopping" && dict.heard)) return;
     const text = dict.text.replace(/\s+/g, " ").trim();
-    if (!text) return dictPhase("review", { note: "Say or type something first." });
+    if (!text) return dictPhase("review", { note: dict.typed ? "Write something first." : "Say or type something first." });
     const sid = dict.sid;
     // The words were for the turn they were spoken about: if the session moved on, they don't go.
     if (live.get(sid)?.since !== dict.since) return movedOn();
@@ -1462,15 +1632,18 @@
     if (!live.get(dict.sid)) return endDict(false); // its card is gone too
     dictPhase("error", { error: "moved" });
   }
+  // What you say, after the words you had written in the box.
+  const after = (before, said) => [before, said].filter(Boolean).join(" ");
   // What the app says while it listens: the words so far and the level, then the final words.
   function onDictation(m) {
     if (m?.lang && LANGS[m.lang]) dictLang = m.lang;
     if (m?.lang && Array.isArray(m.phrases)) phraseSet = { lang: m.lang, phrases: m.phrases.map(String), keep: Boolean(m.keep) };
     if (!m || !dict || m.sid !== dict.sid) return;
+    if (dict.typed) return; // you write in it now: what the app says of the dictation you left doesn't matter
     if (m.lang && LANGS[m.lang]) dict.lang = m.lang;
     if (m.state === "listening") {
       if (dict.phase !== "listening" && dict.phase !== "stopping") return;
-      if (typeof m.text === "string") dict.text = m.text;
+      if (typeof m.text === "string") { dict.said = m.text; dict.text = after(dict.before, m.text); }
       dict.level = m.level;
       armDict();
       return dictLive();
@@ -1479,6 +1652,7 @@
       if (dict.phase !== "listening" && dict.phase !== "stopping") return;
       let text = String(m.text ?? "").replace(/\s+/g, " ").trim();
       if (dict.viaPhrase) text = stripPhrase(text, dict.lang).trim();
+      text = after(dict.before, text);
       if (!text) return dictPhase("error", { error: "empty" });
       dict.text = text.slice(0, 1000);
       dict.heard = true; // the app is done listening: nothing to cancel there
@@ -1584,6 +1758,7 @@
       if (on && activeOnly) { activeOnly = false; try { localStorage.setItem("csm-active-only", "0"); } catch {} } // one filter at a time
       // A hold keeps what was on screen: a new filter shows its own at once.
       clearTimeout(holdTimer); holdPointer = false; held = null;
+      scrollCause("filter");
       $content.scrollTop = 0;
       render();
       if (view === "history") { renderHistory(); loadHistory(true); }
@@ -1640,6 +1815,7 @@
       try { localStorage.setItem("csm-active-only", on ? "1" : "0"); } catch {}
       if (on && pinnedOnly) { pinnedOnly = false; try { localStorage.setItem("csm-pinned-only", "0"); } catch {} } // one filter at a time
       clearTimeout(holdTimer); holdPointer = false; held = null;
+      scrollCause("filter");
       $content.scrollTop = 0;
       render();
       if (view === "history") { renderHistory(); loadHistory(true); }
@@ -1710,8 +1886,9 @@
   // A card is drawn again only when what it shows changes: its session, or a time it shows
   // ("5m", "agents · 12m", "today at 9:00 AM"). The rest of an update leaves it be.
   // Needs you and working say for how long; anything else says how long ago.
-  const lastingOf = (s) => s.kind !== "task" && (s.status === "working" || ((s.status === "waiting" || s.status === "asks") && needsYou(s)));
-  const agoOf = (s, lasting) => (lasting ? span2(s.since || s.last) : ago(s.status === "working" ? s.last : s.since));
+  // A cloud session's working time isn't known, only when the cache saw it change: "updated 2m ago".
+  const lastingOf = (s) => s.kind !== "task" && !(isCloud(s) && s.status === "working") && (s.status === "working" || ((s.status === "waiting" || s.status === "asks") && needsYou(s)));
+  const agoOf = (s, lasting) => (lasting ? span2(s.since || s.last) : isCloud(s) && s.status === "working" ? `updated ${ago(s.last)}` : ago(s.status === "working" ? s.last : s.since));
   // The model and its effort in the Claude app's own words: "claude-opus-5-5" is Opus 5.5. The
   // advisor's model the same way, and its chip is its initial: "claude-fable-5-2" is Fable 5.2, F.
   // An ID of another shape shows nothing rather than itself.
@@ -1724,10 +1901,12 @@
   function metaOf(s) {
     const model = s.kind === "task" ? "" : modelName(s.model);
     const adv = s.kind === "task" ? "" : modelName(s.advisor?.model);
-    return model ? { model, effort: EFFORT[s.effort] || "", mark: EFFORT[s.effort] ? EFFORT_MARK[s.effort] : "", ultra: Boolean(s.ultra), adv } : null;
+    return model ? { model, effort: EFFORT[s.effort] || "", mark: EFFORT[s.effort] ? EFFORT_MARK[s.effort] : "", ultra: Boolean(s.ultra), fast: Boolean(s.fast), adv } : null;
   }
-  const metaWords = (m) => (m ? [m.model, m.effort && `${m.effort} effort`, m.ultra && "Ultracode", m.adv && `Advised by ${m.adv}`].filter(Boolean) : []);
-  const metaHtml = (m) => (m ? `<span class="meta" aria-hidden="true"><span class="mdl">${esc(m.model)}</span>${m.mark ? `<span class="eff${m.mark === "MAX" ? " max" : ""}"><i>${m.mark}</i></span>` : ""}${m.ultra ? `<span class="uc"><i>UC</i></span>` : ""}${m.adv ? `<span class="advr"><i>${esc(m.adv[0])}</i></span>` : ""}</span><span class="msep" aria-hidden="true"></span>` : "");
+  // Fast mode's mark: fast forward, two filled triangles, with no box.
+  const FAST = `<svg viewBox="0 0 11 8" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0 5.5 4 0 8Z M5.5 0 11 4 5.5 8Z"/></svg>`;
+  const metaWords = (m) => (m ? [m.model, m.fast && "Fast mode", m.effort && `${m.effort} effort`, m.ultra && "Ultracode", m.adv && `Advised by ${m.adv}`].filter(Boolean) : []);
+  const metaHtml = (m) => (m ? `<span class="meta" aria-hidden="true"><span class="mdl">${esc(m.model)}</span>${m.fast ? `<span class="fast">${FAST}</span>` : ""}${m.mark ? `<span class="eff${m.mark === "MAX" ? " max" : ""}"><i>${m.mark}</i></span>` : ""}${m.ultra ? `<span class="uc"><i>UC</i></span>` : ""}${m.adv ? `<span class="advr"><i>${esc(m.adv[0])}</i></span>` : ""}</span><span class="msep" aria-hidden="true"></span>` : "");
 
   // A tag centers its letters by their advance and their line, but SF Pro's letters don't sit
   // evenly in either. Across, side bearings and the spacing after the last letter leave them up
@@ -1817,7 +1996,7 @@
   // screen pixels), and a tag after UC (22 px wide) lands half a pixel off the one before it.
   function snapMeta(m) {
     m.style.translate = "";
-    const tags = [...m.querySelectorAll(".eff, .uc, .advr")];
+    const tags = [...m.querySelectorAll(".eff, .uc, .fast, .advr")];
     for (const t of tags) t.style.translate = "";
     const k = drawScale();
     for (const t of tags) {
@@ -1840,7 +2019,7 @@
     const lasting = lastingOf(s);
     return JSON.stringify(s) + "\n" + [agoOf(s, lasting), lasting, needsYou(s), isStale(s), s.kind !== "task" && isPinned(s.sid), workedHtml(s), dayStart(0), Math.floor(now() / 36e5),
       s.agentCount || s.workflows?.length ? span(agentsSince(s)) : "",
-      onlyCommands(s) ? s.commands.map((c) => (c.startedAt ? span2(c.startedAt) : "")).join() : ""].join("|");
+      onlyCommands(s) ? s.commands.map((c) => (c.startedAt ? span2(c.startedAt) : "")).join() : "", isCloud(s) ? asOfWords(s.cloud) : ""].join("|");
   }
 
   function upsertCard(s, key = cardKey(s)) {
@@ -1864,7 +2043,7 @@
     const lasting = lastingOf(s);
     const agoText = agoOf(s, lasting);
     // A run of a scheduled task shows a calendar clock by its time instead of the plain clock.
-    // The time's tooltip starts with the model, its effort and ultracode, in words.
+    // The time's tooltip starts with the model, its effort, ultracode and fast mode, in words.
     const meta = metaOf(s);
     const tipText = [metaWords(meta).join(" · "), s.kind === "task" ? `Can't start since ${when(s.since)}`
       : lasting ? `${s.task ? `${s.taskName ? `A run of ${s.taskName}` : "A scheduled run"}. ` : ""}${s.status === "working" ? "Working" : "Waiting for you"} since ${when(s.since || s.last)}`
@@ -1872,12 +2051,12 @@
     const timeTip = tipText ? ` title="${esc(tipText)}"` : "";
     const inner = `
       <div class="top">
-        ${tag(`${cardIcon(s)}<span>${label(s)}</span>`, `s-${sentOf(s) ? "working" : s.status}`)}${workedHtml(s)}
-        <span class="time"${timeTip}>${workedHtml(s, " in-time")}${metaHtml(meta)}${s.task ? ICON.calendarClock : lasting ? "" : ICON.clock}${agoText}${s.kind === "task" ? `<span class="pin-b gap" aria-hidden="true"></span>` : pinHtml(s.sid)}</span>
+        ${tag(`${cardIcon(s)}<span>${label(s)}</span>${isCloud(s) ? CLOUD_MARK : ""}`, `s-${sentOf(s) ? "working" : s.status}`)}${workedHtml(s)}
+        <span class="time"${timeTip}>${workedHtml(s, " in-time")}${metaHtml(meta)}${isCloud(s) ? `<span class="cloud-at" aria-hidden="true">${ICON.cloud}</span>` : ""}<span class="ago">${s.task ? ICON.calendarClock : lasting ? "" : ICON.clock}${agoText}</span>${s.kind === "task" || isCloud(s) ? `<span class="pin-b gap" aria-hidden="true"></span>` : pinHtml(s.sid)}</span>
       </div>
       <div class="title">${esc(s.title)}</div>
       <div class="detail">${detail(s)}</div>
-      ${permitOf(s) ? permitFoot(s) : answerable(s) || replied(s) ? answersFoot(s) : `${tags(s)}${bar(s)}`}`;
+      ${isCloud(s) ? cloudFoot(s) : permitOf(s) ? permitFoot(s) : answerable(s) || replied(s) ? answersFoot(s) : `${tags(s)}${bar(s)}`}`;
     // A row of free height (the compact view) keeps its height while its answer is out, so
     // the rows under it stay put and what it says sits where the answers were.
     const sent = sentOf(s);
@@ -1886,16 +2065,16 @@
     el._sent = sent;
     if (el._inner !== inner) {
       // The mic or the pin had the keyboard: the new one gets it back.
-      const had = el.contains(document.activeElement) && ["[data-mic]", "[data-pin]"].find((x) => document.activeElement.matches?.(x));
+      const had = el.contains(document.activeElement) && ["[data-mic]", "[data-type]", "[data-pin]"].find((x) => document.activeElement.matches?.(x));
       el.innerHTML = inner;
       el._inner = inner;
       if (had) el.querySelector(had)?.focus({ preventScroll: true });
       syncIcons(el);
       if (el.isConnected) fitMeta(el);
       // VoiceOver reads the whole card as one sentence: title, state, what it's doing.
-      el.setAttribute("aria-label", [s.title, label(s), s.kind !== "task" && isPinned(s.sid) ? "Pinned" : "", activeOnly && workedNow(s) ? workedWords(workedNow(s)) : "", s.kind === "task" ? "Scheduled task" : s.task ? "Scheduled run" : "", plain(detail(s)), s.kind === "task" ? blockedHint(s.blocked) : "", s.project ? `in ${s.project}` : "", lasting ? spanWords(s) : agoText, ...metaWords(meta), ...schedWords(s), ...relWords(s), ...(permitOf(s) ? permitWords(s) : answerWords(s))].filter(Boolean).map((x) => x.replace(/\.$/, "")).join(". "));
+      el.setAttribute("aria-label", [s.title, label(s), isCloud(s) ? "Cloud session" : "", s.kind !== "task" && isPinned(s.sid) ? "Pinned" : "", activeOnly && workedNow(s) ? workedWords(workedNow(s)) : "", s.kind === "task" ? "Scheduled task" : s.task ? "Scheduled run" : "", plain(detail(s)), s.kind === "task" ? blockedHint(s.blocked) : "", s.project ? `in ${s.project}` : "", ...cloudWords(s), lasting ? spanWords(s) : agoText, ...metaWords(meta), ...schedWords(s), ...relWords(s), ...(permitOf(s) ? permitWords(s) : answerWords(s))].filter(Boolean).map((x) => x.replace(/\.$/, "")).join(". "));
     }
-    const tip = s.kind === "task" ? `${blockedHint(s.blocked)}\n\n${s.open ? "Open the run that's still open in the Claude app" : "Show it in Scheduled"}`
+    const tip = isCloud(s) ? cloudTip(s) : s.kind === "task" ? `${blockedHint(s.blocked)}\n\n${s.open ? "Open the run that's still open in the Claude app" : "Show it in Scheduled"}`
       : (s.agents || []).length
       ? `Open in the Claude app\n\n${s.agents.map((a) => `${a.label || "Agent"}: ${describe(a.tool || "Agent")[0]}`).join("\n")}`
       : "Open in the Claude app";
@@ -1931,15 +2110,17 @@
   // recap or the question on a second line. Only Active gets cards.
   function weekRow(s, earlier) {
     const st = LABEL[s.status] ? s.status : "ended";
-    const snip = st === "asks" ? s.ask : st === "error" ? s.error : s.note || s.recap || "";
+    const snip = isCloud(s) ? s.cloud?.words || "" : st === "asks" ? s.ask : st === "error" ? s.error : s.note || s.recap || "";
     const time = earlier ? `${new Date(s.last).toLocaleDateString("en-US", { weekday: "short" })} ${clock(s.last)}` : clock(s.last);
     const sched = s.task ? `<span class="hsched" title="${esc(s.taskName ? `A run of ${s.taskName}` : "A scheduled run")}">${ICON.calendarClock}</span>` : "";
-    const aria = [s.title, label(s), isPinned(s.sid) ? "Pinned" : "", activeOnly && workedNow(s) ? workedWords(workedNow(s)) : "", s.task ? "Scheduled run" : "", snip, s.project ? `in ${s.project}` : "", time, ...schedWords(s), ...relWords(s)].filter(Boolean).join(". ");
-    return `<button type="button" class="hrow s-${st}${isStale(s) ? " stale" : ""}" data-sid="${esc(s.sid)}" data-layout-id="s-${esc(s.sid)}" title="Open in the Claude app" aria-label="${esc(aria)}">
+    const aria = [s.title, label(s), isCloud(s) ? "Cloud session" : "", isPinned(s.sid) ? "Pinned" : "", activeOnly && workedNow(s) ? workedWords(workedNow(s)) : "", s.task ? "Scheduled run" : "", snip, s.project ? `in ${s.project}` : "", ...cloudWords(s).slice(0, 2), time, ...schedWords(s), ...relWords(s)].filter(Boolean).join(". ");
+    const cloud = isCloud(s) ? `<span class="hcloud" aria-hidden="true">${ICON.cloud}</span>` : "";
+    const folder = isCloud(s) ? s.cloud?.repo : s.project;
+    return `<button type="button" class="hrow s-${st}${isStale(s) ? " stale" : ""}" data-sid="${esc(s.sid)}" data-layout-id="s-${esc(s.sid)}" title="${esc(isCloud(s) ? cloudTip(s) : "Open in the Claude app")}" aria-label="${esc(aria)}">
       <span class="hicon" title="${esc(label(s))}">${still(statusIcon(s))}</span>
       <span class="htitle"><span class="t">${esc(s.title)}</span>${sched}${schedIcons(s)}${relIcon(s)}</span>
-      ${s.project ? tag(`${ICON.folder}<span>${esc(s.project)}</span>`, "name", s.project) : "<span></span>"}
-      <span class="htime">${workedHtml(s)}${time}${pinHtml(s.sid)}</span>
+      ${folder ? tag(`${ICON.folder}<span>${esc(folder)}</span>`, "name", folder) : "<span></span>"}
+      <span class="htime">${workedHtml(s)}${cloud}<span class="ht">${time}</span>${isCloud(s) ? `<span class="pin-b gap" aria-hidden="true"></span>` : pinHtml(s.sid)}</span>
       ${snip ? `<span class="hsnip">${esc(snip)}</span>` : ""}
     </button>`;
   }
@@ -2074,6 +2255,7 @@
     const meterOn = Boolean(state.usage?.week);
     let from = moved || meterOn !== weekMeterOn ? 0 : active.findIndex((s, i) => cards.get(s.sid)?._key !== keys[i]);
     weekMeterOn = meterOn;
+    scrollCause(glide ? "update, gliding" : "update");
     const before = new Map();
     if (!glide && !still && !catchingUp && from >= 0) {
       for (const s of active.slice(from)) { const el = cards.get(s.sid); if (el?.isConnected) before.set(s.sid, el.getBoundingClientRect()); }
@@ -2238,7 +2420,7 @@
       <span class="hicon" title="${esc(label(h))}">${icon}</span>
       <span class="htitle"><span class="t">${hl(h.title)}</span>${h.task ? `<span class="hsched" title="${esc(h.taskName ? `A run of ${h.taskName}` : "A scheduled run")}">${ICON.calendarClock}</span>` : ""}${schedIcons(h)}${what}${pinned}</span>
       ${h.project ? tag(`${ICON.folder}<span>${hl(h.project)}</span>`, "name", h.project) : "<span></span>"}
-      <span class="htime">${workedHtml(h)}${clock(h.last)}${pinHtml(h.sid)}</span>
+      <span class="htime">${workedHtml(h)}<span class="ht">${clock(h.last)}</span>${pinHtml(h.sid)}</span>
       ${snip ? `<span class="hsnip">${hl(snip)}</span>` : ""}
     </button>`;
   }
@@ -2514,6 +2696,7 @@
     $history.hidden = v !== "history";
     $scheduled.hidden = v !== "scheduled";
     document.querySelectorAll(".seg [data-view]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === v)));
+    scrollCause("view");
     $content.scrollTop = 0;
     if (v === "history") { renderHistory(); loadHistory(true); }
     if (v === "scheduled") renderScheduled();
@@ -2573,7 +2756,9 @@
     if (pin) return togglePin(pin.closest("[data-sid]")?.dataset.sid);
     // The mic and the composer: nothing in them opens the session.
     const mic = e.target.closest("[data-mic]");
-    if (mic) { const sid = mic.closest("[data-sid]").dataset.sid; return dict?.sid === sid ? endDict() : startDict(sid); } // a second press closes it
+    if (mic) { const sid = mic.closest("[data-sid]").dataset.sid; return dict?.sid === sid && !dict.typed ? endDict() : startDict(sid); } // a second press closes it
+    const typ = e.target.closest("[data-type]");
+    if (typ) return startType(typ.closest("[data-sid]").dataset.sid);
     const act = e.target.closest("[data-dict]");
     if (act) return act.getAttribute("aria-disabled") === "true" ? undefined : dictAct(act.dataset.dict);
     if (e.target.closest(".dict")) return;
@@ -2698,7 +2883,7 @@
     if (dict?.phase === "review" && (e.key === "Enter" || e.key === " ") && t.closest?.(".dict")
       && (e.repeat || performance.now() - (dict.reviewAt ?? 0) < REVIEW_GRACE)
       && (e.key === "Enter" || t.matches?.("[data-dict]"))) { e.preventDefault(); e.stopPropagation(); return; }
-    const inPanel = t.closest?.(".dict, [data-mic]");
+    const inPanel = t.closest?.(".dict, [data-mic], [data-type]");
     const press = e.key === "Enter" || e.key === " ";
     // Return or Space on a pin pins it, and doesn't open the session.
     if (press && !e.metaKey && !e.altKey && !e.ctrlKey && t.matches?.("[data-pin]")) {
@@ -2706,9 +2891,10 @@
       if (!e.repeat) togglePin(t.closest("[data-sid]")?.dataset.sid);
       return;
     }
-    if (press && !e.metaKey && !e.altKey && !e.ctrlKey && t.matches?.("[data-mic], [data-dict]")) {
+    if (press && !e.metaKey && !e.altKey && !e.ctrlKey && t.matches?.("[data-mic], [data-type], [data-dict]")) {
       e.preventDefault(); e.stopPropagation();
       if (t.dataset.mic !== undefined) return startDict(t.closest("[data-sid]").dataset.sid);
+      if (t.dataset.type !== undefined) return startType(t.closest("[data-sid]").dataset.sid);
       if (t.getAttribute("aria-disabled") !== "true") dictAct(t.dataset.dict);
       return;
     }
@@ -2729,12 +2915,13 @@
   }, true);
 
   // On a card that asks: ⌘↩ gives its first answer (or opens the session when it can't be
-  // sent from here). On a permission's card it opens the session: no key allows.
+  // sent from here). On a permission's card it opens the session: no key allows. On a cloud
+  // session's card it opens it in the Claude app.
   $content.addEventListener("keydown", (e) => {
     const card = e.target.closest?.(".card[data-sid]");
     if (!card || !e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
     const s = live.get(card.dataset.sid);
-    if (s && permitOf(s) && e.key === "Enter") { e.preventDefault(); return openSession(s.sid); }
+    if (s && (permitOf(s) || isCloud(s)) && e.key === "Enter") { e.preventDefault(); return openSession(s.sid); }
     if (!s || !answerable(s)) return;
     if (e.key === "Enter") {
       e.preventDefault();
@@ -3421,6 +3608,7 @@
   };
   let foundTimer;
   function goToCards(match, ring = true) {
+    scrollCause("count");
     hidePop();
     if (view !== "week") setView("week");
     const sids = new Set(withBlocked(state.sessions).filter(match).map((s) => s.sid));
@@ -3452,6 +3640,7 @@
     if (kind !== "week") return goToCards(FOR_COUNT[kind] || (() => false));
     hidePop();
     if (view !== "week") setView("week");
+    scrollCause("count");
     $content.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
   $counts.addEventListener("click", (e) => { const t = e.target.closest("[data-pop]"); if (!t) return; if (popAnchor === t) hidePop(); else showPop(t); });

@@ -67,7 +67,13 @@ A card has the same parts in every state, and shows only some of them at a time.
 
 - **Top line.** The state, the model and its tags (see [States](#states)), the time and the pin. The time is how long it has been waiting or working, or how long ago it finished.
 - **Title and two lines.** The question it's asking you, the tool it's using and the step of its plan, or a recap of its last turn.
-- **Foot.** The project folder, side sessions, agents, and a reminder or a task it created. A plan in progress shows its progress bar there instead. A question shows its answers, and in the app a mic that opens a drawer to [dictate your own answer](#dictating-an-answer).
+- **Foot.** The project folder, side sessions, agents, and a reminder or a task it created. A plan in progress shows its progress bar there instead. A question shows its answers, and in the app a pencil and a mic that open a drawer to [write or dictate your own answer](#dictating-or-writing-an-answer).
+
+## Cloud sessions
+
+Sessions the Claude app runs in the cloud can show in Active as cards too. Turn on **Show cloud sessions** in Settings (⌘,); it's off at first. The app reads them from the Claude app's own cache on this Mac and asks nothing over the network, so they change only when the Claude app refreshes them (see [privacy](privacy.md)).
+
+A cloud card has a solid cloud after its state, and the same states and colors as the others: one waiting for your answer needs you and counts with the rest. Under the title, what the cache says: Answer in the Claude app, Will open a draft PR, Ready for review or Finished. A working card says when it last changed, such as "updated 2m ago", since the cache doesn't say how long it has worked. The foot shows the repository and the branch, or No repo, and at the right when the Claude app last synced them, such as "Synced 3m ago". Point at the card for the full repository, its permission mode and where it started. Click it, or press ⌘↩, to open it in the Claude app. It has no pin, answers, pencil or mic, and it isn't kept in All Sessions.
 
 ## Weekly usage
 
@@ -97,7 +103,7 @@ Click a count in the header (needs you, working, agents, last 7 days) to open it
 
 Most urgent first. What needs you gets a bright amber card, the only light one in the window, and the other states tint the card. The count of what needs you also shows on the Dock icon and in the menu bar, whose menu lists each one with why it needs you. Pick one to open it.
 
-The model and its tags show beside the time, as the Claude app sets them. The effort is a letter in a solid square (L for Low, M for Medium, H for High, X for Extra, MAX for Max). UC in an outline means ultracode is on. A round tag with an initial is the model of the advisor the session turned on with Claude Code's `/advisor`, such as F for Fable. A session in a terminal shows only its model. A narrow card drops the model's name first, then the effort, then the advisor, and the time's tooltip always says all of it.
+The model and its tags show beside the time, as the Claude app sets them. Fast forward (two small triangles), right after the model, means the session's last reply ran in fast mode, as that reply says; it changes when a turn ends. The effort is a letter in a solid square (L for Low, M for Medium, H for High, X for Extra, MAX for Max). UC in an outline means ultracode is on. A round tag with an initial is the model of the advisor the session turned on with Claude Code's `/advisor`, such as F for Fable. A session in a terminal shows only its model, and fast forward when its last reply ran in fast mode. A narrow card drops the model's name first, then the effort, then the advisor, and the time's tooltip always says all of it.
 
 | State | Color | When |
 |---|---|---|
@@ -126,9 +132,11 @@ This needs the [plugin](#the-plugin) in that session, 0.3.1 or later. Without it
 
 When several agents of one session ask at once, the card shows the oldest ask. ⌘↩ opens the session, and no shortcut allows. Questions and plans keep their own dialogs, and a permission card has no mic.
 
-### Dictating an answer
+### Dictating or writing an answer
 
 In the app, a card that waits on you (Done, Needs you or Error, but not a permission) has a mic at the end of its footer when the [plugin](#the-plugin) is in that session. Press it and a drawer opens under the card (above it near the bottom of the window), and the cards hold their places. Speak, and your words show as they come, with the language beside them. Press Return or Send when you're done, or end with “send message” (“enviar mensaje” in Spanish) and pause. Your words go to the session as your next message, and the card says Sending…, then Sent. If they can't be sent, they wait in a text box where you can fix them and send again. If the session moves on first, the drawer says so and keeps your words. Cancel or Esc drops them, and a click elsewhere leaves the drawer open.
+
+To write your answer instead, press the pencil just before the mic: the same drawer opens with a text box, and Return sends it. Pressed while you dictate, it stops listening and keeps your words in the box to fix them first. The mic pressed after writing keeps what you wrote, and what you say goes after it.
 
 Settings › Send by voice changes the closing words for each language and can keep them in your answer. One card listens at a time, for 60 seconds at most. Two soft notes say the mic started and stopped, and the same setting turns them off. To use your own sounds, run `defaults write com.creativecontext.ClaudeSessionMonitor dictationStartSound ~/Sounds/start.mp3`, and the same with `dictationStopSound`.
 
@@ -139,7 +147,7 @@ The words are recognized on your Mac, never over the network, and nothing is kep
 A small Claude Code plugin, `session-monitor`, is the app's side inside each session. It adds no command, shows nothing and does three things:
 
 - **Usage, sooner.** Each time Claude Code measures your plan's limits, in a terminal or in the Claude app, it saves the two percentages for the app. The weekly usage comes sooner, and the app never opens Claude Code in a hidden terminal.
-- **Answers from the card.** In the background, with nothing in the conversation, it asks the app's server (at `127.0.0.1` only) whether you sent an answer for this session, and submits it as your next message. The server hands over only a button's words or the words you dictated, and only after your click. With the app closed, it asks every 15 seconds and does nothing else.
+- **Answers from the card.** In the background, with nothing in the conversation, it asks the app's server (at `127.0.0.1` only) whether you sent an answer for this session, and submits it as your next message. The server hands over only a button's words or the words you dictated or wrote, and only after your click. With the app closed, it asks every 15 seconds and does nothing else.
 - **Permissions from the card.** When the session asks for a permission, it tells the app's server what it's for and returns your click. See [Allowing or denying a permission](#allowing-or-denying-a-permission).
 
 It talks to the app's server with a key the server writes at each start, and believes a reply only when the server proves it knows that key (see [privacy](privacy.md)). A plugin older than the app can't answer: the card's buttons open the session, as without the plugin. Update both.

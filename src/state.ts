@@ -79,6 +79,7 @@ export type Session = {
   model?: string; // the app's model ID; for a session in a terminal, the model of its last reply
   effort?: string; // low, medium, high, xhigh or max, as the app saves it
   ultra?: boolean; // ultracode is on
+  fast?: boolean; // its last reply ran in fast mode, as the transcript says (usage.speed)
   appCwd?: string; // the folder the app opened the session in; needed to reopen it
   task?: string; // the scheduled task this session is a run of
   appAsk?: { text: string; edge: number }; // what the Claude app says its last turn needs from you ("" = nothing)

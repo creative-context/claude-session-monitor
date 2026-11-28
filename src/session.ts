@@ -93,6 +93,12 @@ export const modelOf = (row: any): string | undefined => {
   const m = row?.message?.model;
   return typeof m === "string" && /^claude-[a-z0-9.-]{1,60}$/.test(m) ? m : undefined;
 };
+// Whether a reply ran in fast mode: the API says it in its usage ("fast" or "standard"). A
+// reply without the field (an error line, an older Claude Code) says nothing either way.
+export const fastOf = (row: any): boolean | undefined => {
+  const v = row?.message?.usage?.speed;
+  return v === "fast" ? true : v === "standard" ? false : undefined;
+};
 
 export function hydrate(s: Session) {
   if (s.hydrated || !s.tp || !existsSync(s.tp)) return;
@@ -104,6 +110,7 @@ export function hydrate(s: Session) {
   let ask: string | undefined;
   let actions: unknown;
   let model: string | undefined; // of its last reply
+  let fast: boolean | undefined; // whether its last reply that says so ran in fast mode
   for (const line of lines) {
     let row: any;
     try {
@@ -122,6 +129,7 @@ export function hydrate(s: Session) {
     }
     if (row.type !== "assistant" || !Array.isArray(content)) continue;
     model = modelOf(row) ?? model;
+    fast = fastOf(row) ?? fast;
     for (const b of content) {
       if (b?.type !== "tool_use") continue;
       if (b.name === "mcp__ccd_turn__update_plan") plan = applyPlan(plan, b.input);
@@ -135,6 +143,7 @@ export function hydrate(s: Session) {
   }
   if (!s.plan) s.plan = plan;
   if (model && !hasAppFile(s.sid)) s.model = model; // a session in a terminal; the app's file says it otherwise
+  if (fast !== undefined) s.fast = fast || undefined; // in the app or a terminal: only the transcript says it
   if (s.status === "done" && !s.recap && !s.ask) {
     s.recap = recap?.slice(0, 300);
     s.ask = ask?.slice(0, 140);

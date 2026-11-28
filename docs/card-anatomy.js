@@ -8,15 +8,7 @@
 (() => {
   // Each part: the card it's on (by its state), where it is on that card, its name and a few
   // words, and where its name goes. TIME, TEXT, ALL and DRAWER measure what a selector can't.
-  const TIME = (card) => {
-    const t = card.querySelector(".top .time");
-    const txt = t && [...t.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
-    if (!txt) return null;
-    const r = document.createRange();
-    r.setStartBefore(t.querySelector(":scope > svg") ?? txt);
-    r.setEndAfter(txt);
-    return r.getBoundingClientRect();
-  };
+  const TIME = (card) => card.querySelector(".top .time .ago")?.getBoundingClientRect() ?? null; // its icon and words
   const TEXT = (sel) => (card) => {
     const el = card.querySelector(sel);
     if (!el) return null;
@@ -48,6 +40,7 @@
     { card: "asks", at: TEXT(".title"), name: "Title", words: "", side: "left" },
     { card: "asks", at: TEXT(".detail"), name: "Question", words: "From the end of its last turn", side: "left" },
     { card: "asks", at: ALL(".ans .a-b"), name: "Answers", words: "Click one to send it", side: "left" },
+    { card: "asks", at: ".type-b", name: "Write", words: "Type your own answer", side: "right" },
     { card: "asks", at: ".mic-b", name: "Mic", words: "Dictate your own answer", side: "right" },
     { card: "asks", at: DRAWER, name: "Dictation", words: "Shows your words as you speak", side: "right" },
     { card: "working", at: ".detail .line:nth-child(1)", name: "Doing now", words: "The tool it's using", side: "left" },
@@ -86,6 +79,9 @@
     .card .calm i:first-child { opacity: 1 !important; }
     .card .bar .segs span.now { animation: none !important; }
     .dict .d-wave i { animation: none !important; transition: none !important; }
+    /* The drawer as tall as what it holds: in the page it reaches the next card's edge, which here
+       would push that card down by the room it makes, and grow again. */
+    .dict > .drawer-in { min-height: 0 !important; }
     #anatomy { position: absolute; left: 0; top: 0; width: ${W}px; pointer-events: none; z-index: 1000;
       font-family: var(--font-family-body); -webkit-font-smoothing: antialiased; }
     #anatomy svg { position: absolute; inset: 0; overflow: visible; }

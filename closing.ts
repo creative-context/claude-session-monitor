@@ -192,7 +192,10 @@ function courtesyQuestion(s: string): boolean {
 // quieres seguir con otro ajuste, dime", "if you want another change, let me know"), don't
 // count. An offer of one thing ("si quieres que lo suba, dime") does.
 const REQUEST = [
-  /\b(me falta saber|solo falta|necesito (saber|que)|falta que (me )?(digas|confirmes|decidas|elijas|apruebes))\b/,
+  // "Solo falta" asks you ("solo falta tu confirmación", "solo falta que lo apruebes"), except
+  // when what's left is something happening on its own, told by its verb: "solo falta que
+  // terminen los índices", "que el build acabe". "Que la apruebes" still asks.
+  /\b(me falta saber|solo falta(?! que [^.;:!?]{0,40}?\b(termine|terminen|acabe|acaben|pase|pasen|corra|corran|llegue|lleguen|cargue|carguen)\b)|necesito (saber|que)|falta que (me )?(digas|confirmes|decidas|elijas|apruebes))\b/,
   /\b(dime|dimelo|confirmame|avisame|indicame|me dices|me confirmas|me avisas)\b/,
   // With the object stuck to it, so "El script lee los archivos" doesn't count but "Léelos" does.
   /\b(confirma|aprueba|autoriza|elige|escoge|decide|contesta|responde|revisa|manda|pasa|escribe|lee|abre|prueba|corre|agrega|pega)(me|lo|la|los|las|melo|mela)\b/,

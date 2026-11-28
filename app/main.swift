@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     var settingsPhrases: [String: NSTextField] = [:] // Send by voice, one field per dictation language
     var settingsKeepPhrase: NSButton?
     var settingsCues: NSButton?
+    var settingsCloud: NSButton?
     var statusUpdateItem: NSMenuItem!
     var needsMenuItems: [NSMenuItem] = [] // what needs you, at the top of the menu bar menu
     var needsMenuKey = ""
@@ -111,7 +112,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         // Each start of the server gets the hash of a new window key, so a server left from
         // before is replaced rather than used (it would know another key).
         keeper = ServerKeeper(.init(port: port, version: currentVersion, versionEnv: "CSM_VERSION", parentEnv: "CSM_PARENT_PID",
-                                    envAtStart: { ["CSM_PAGE_KEY_SHA256": PageKey.store.renew()] },
+                                    envAtStart: {
+                                        // Cloud sessions are read only while the setting is on (off by default).
+                                        var env = ["CSM_PAGE_KEY_SHA256": PageKey.store.renew()]
+                                        if UserDefaults.standard.bool(forKey: "cloudSessions") { env["CSM_CLOUD"] = "1" }
+                                        return env
+                                    },
                                     replaceSameVersion: true))
         keeper.onExit = { [weak self] in self?.setLive(false) }
         keeper.launch()
@@ -206,6 +212,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "strip") // the page asks for the alert sound
         config.userContentController.add(self, name: "dictate") // a card's microphone: start, stop, cancel
+        // The page's scroll log (a bug hunt) stays off unless turned on with
+        // `defaults write com.creativecontext.ClaudeSessionMonitor scrollLog -bool true`.
+        if defaults.bool(forKey: "scrollLog") {
+            config.userContentController.addUserScript(WKUserScript(source: "window.__csmScrollLog = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         web = PageView(frame: .zero, configuration: config)
         // WebKit doesn't tell the page when the pointer leaves an inactive window, and it
         // replays the last pointer position on layout changes, so the related-sessions
@@ -637,8 +648,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         let reveal = item("Reveal Project in Finder", #selector(revealProject(_:)), "")
         reveal.representedObject = cwd
         if !exists(cwd) { reveal.action = nil }
-        var items: [NSMenuItem] = [open, .separator(), copy, reveal]
-        if !isTask, !sid.isEmpty {
+        // A cloud session has no folder on this Mac and can't be pinned.
+        let cloud = sid.hasPrefix("cloud:")
+        var items: [NSMenuItem] = cloud ? [open, .separator(), copy] : [open, .separator(), copy, reveal]
+        if !isTask, !sid.isEmpty, !cloud {
             let pin = item(info["pinned"] as? Bool == true ? "Unpin" : "Pin", #selector(togglePin(_:)), "")
             pin.representedObject = sid
             items.insert(pin, at: 1)
@@ -1264,12 +1277,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         phraseNote.textColor = .secondaryLabelColor
         phraseNote.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         let cues = NSButton(checkboxWithTitle: "Play a sound when the mic starts and stops listening", target: self, action: #selector(toggleDictationSounds))
+        let cloud = NSButton(checkboxWithTitle: "Show cloud sessions", target: self, action: #selector(toggleCloud))
+        let cloudNote = label("From the Claude app's cache: they change when the Claude app refreshes them.")
+        cloudNote.textColor = .secondaryLabelColor
+        cloudNote.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         let grid = NSGridView(views: [
             [label("Alerts:"), sound],
             [label("Startup:"), login],
             [label("Text size:"), size],
             [label("Claude Code:"), hookRow],
             [label("Updates:"), updates],
+            [label("Cloud:"), cloud],
+            [label(""), cloudNote],
         ] + phraseRows + [
             [label(""), keep],
             [label(""), phraseNote],
@@ -1305,6 +1324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         settingsUpdates = updates
         settingsKeepPhrase = keep
         settingsCues = cues
+        settingsCloud = cloud
     }
 
     func refreshSettings() {
@@ -1322,6 +1342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         for (id, field) in settingsPhrases where field.currentEditor() == nil { field.stringValue = defaults.string(forKey: "sendPhrases.\(id)") ?? "" }
         settingsKeepPhrase?.state = defaults.bool(forKey: "keepSendPhrase") ? .on : .off
         settingsCues?.state = (defaults.object(forKey: "dictationSounds") as? Bool ?? true) ? .on : .off
+        settingsCloud?.state = defaults.bool(forKey: "cloudSessions") ? .on : .off
         settingsWindow?.setContentSize(settingsWindow?.contentView?.fittingSize ?? .zero)
     }
 
@@ -1470,6 +1491,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         defaults.set(on, forKey: "dictationSounds")
         if on { Cue.play(Cue.start) }
         refreshSettings()
+    }
+
+    // Cloud sessions: the server reads them only when started with CSM_CLOUD=1, so a change
+    // stops the app's own server and the keeper starts it again in about 2 s with the new
+    // setting; the page then loads again from it, with its new key.
+    @objc func toggleCloud() {
+        defaults.set(!defaults.bool(forKey: "cloudSessions"), forKey: "cloudSessions")
+        refreshSettings()
+        ShellLog.write("cloud sessions \(defaults.bool(forKey: "cloudSessions") ? "on" : "off"): restarting the server")
+        keeper.process?.terminate()
     }
 
     @objc func toggleUpdates() {

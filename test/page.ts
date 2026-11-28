@@ -17,6 +17,7 @@
 // The app's page key (window.__csmKey, put in every page the way the app does): a button's answer and
 // Allow or Deny send it; a page without it, in a plain browser, only looks: its answers open
 // the session and no permission shows Allow or Deny.
+// Cloud sessions from the demo's made-up Claude app cache: their cards, foot, tooltip and opening.
 // In each window size the page has a layout for,
 // in a browser and inside the app (?embed). Opening a session is caught, never sent.
 // Screenshots of each state go in the folder given.
@@ -156,7 +157,7 @@ const measure = (c: any) => c.evaluate((el: HTMLElement) => {
     cls: el.className, foot: foot?.textContent?.trim() ?? "",
   };
 });
-// The model, effort and ultracode beside a card's time: which parts show, and that they fit
+// The model, effort, ultracode and fast mode beside a card's time: which parts show, and that they fit
 // in the top row (inside the padding, clear of the state's tag, not clipped), with the card's
 // height unchanged. A row of the compact view has no tag to clear.
 const metaOf = (c: any) => c.evaluate((el: HTMLElement) => {
@@ -170,7 +171,7 @@ const metaOf = (c: any) => c.evaluate((el: HTMLElement) => {
   const t = time.getBoundingClientRect(), g = (el.querySelector(":scope > .top > .tag") as HTMLElement).getBoundingClientRect();
   return {
     w: Math.round(r.width), h: Math.round(r.height), sized: !isCard || Math.round(r.height) === Math.round(want), isCard,
-    model: shown(".mdl"), effort: shown(".eff"), ultra: shown(".uc"), advisor: shown(".advr"), any: visible(meta),
+    model: shown(".mdl"), effort: shown(".eff"), ultra: shown(".uc"), fast: shown(".fast"), advisor: shown(".advr"), any: visible(meta),
     cls: meta?.className ?? "", timeShown: visible(time),
     text: visible(meta) ? meta!.innerText.replace(/\s+/g, " ").trim() : "",
     fits: t.right <= r.right - parseFloat(getComputedStyle(el).paddingRight) + 0.5 && (!isCard || g.right <= t.left + 0.5)
@@ -421,6 +422,10 @@ try {
     ok((await ultra.locator(".msep").evaluate((el) => el.textContent)) === "", `${tag}: no dot between the model and the time`);
     const term = await metaOf(card(page, "Onboarding email copy"));
     ok(term.tip.startsWith("Sonnet 5.5") && !term.tip.includes("effort") && !term.tip.includes("Ultracode"), `${tag}: a terminal session's tooltip has its model only`);
+    // With --edge, "Rename the billing helpers" has every tag and its last reply ran in fast mode.
+    const fast = await metaOf(card(page, "Rename the billing helpers"));
+    ok(fast.tip.split("\n")[0] === "Opus 5.5 · Fast mode · High effort · Ultracode · Advised by Fable 5.2" && fast.aria.includes("Opus 5.5. Fast mode. High effort"), `${tag}: fast mode in the tooltip and for VoiceOver, after the model (${JSON.stringify(fast.tip.split("\n")[0])})`);
+    ok(!m.tip.includes("Fast mode") && !term.tip.includes("Fast mode"), `${tag}: no fast mode where the replies don't say it`);
     const none = await metaOf(card(page, "Upgrade the payments SDK"));
     ok(!none.any && !none.tip.includes("Opus"), `${tag}: a session with no known model shows none`);
     if (!m.isCard) {
@@ -429,7 +434,27 @@ try {
       ok(m.effort && m.ultra && m.model === m.w >= 284 && m.fits && m.sized,
         `${tag}: a ${m.w} px card shows "${m.text}", the model only from 284 px, fitting, ${m.h} px high`);
       ok(m.text.includes("X") && !m.text.includes("Extra"), `${tag}: the effort is its square, X for Extra ("${m.text}")`);
-      ok(term.model && !term.effort && !term.ultra && term.fits && term.sized, `${tag}: a terminal session shows "${term.text}"`);
+      ok(term.model && !term.effort && !term.ultra && !term.fast && term.fits && term.sized, `${tag}: a terminal session shows "${term.text}"`);
+      const ff = await card(page, "Rename the billing helpers").locator(".fast").evaluate((el: HTMLElement) => {
+        const r = el.getBoundingClientRect(), cs = getComputedStyle(el), svg = el.querySelector("svg")!.getBoundingClientRect();
+        return { w: r.width, h: r.height, noLine: cs.borderTopStyle === "none" || cs.borderTopWidth === "0px", text: el.textContent, paths: el.querySelectorAll("svg path").length,
+          centered: Math.abs((svg.left + svg.right) / 2 - (r.left + r.right) / 2) < 0.6 && Math.abs((svg.top + svg.bottom) / 2 - (r.top + r.bottom) / 2) < 0.6 };
+      });
+      ok(fast.fast && fast.fits && fast.sized && ff.w === 13 && ff.h === 16 && ff.noLine && ff.text === "" && ff.paths === 1 && ff.centered,
+        `${tag}: fast mode is fast forward with no box ("${fast.text}", ${JSON.stringify(ff)})`);
+      // The spaces by eye (index.html says why): the mark 4 px from the model, the next tag 5.8 px
+      // from its tip, as from the model when there's no mark; the advisor's circle 3 px after a box.
+      // Box edges, each tag moved left by under a pixel to land on a whole one.
+      if (fast.model && fast.effort) {
+        const g = await card(page, "Rename the billing helpers").locator(".meta").evaluate((m: HTMLElement) => {
+          const r = (s: string) => m.querySelector(s)!.getBoundingClientRect();
+          const mdl = r(".mdl"), mark = r(".fast svg"), eff = r(".eff"), uc = r(".uc"), adv = r(".advr");
+          const order = [...m.children].map((c) => c.className.split(" ")[0]).join(" ");
+          return { model: +(mark.left - mdl.right).toFixed(2), tip: +(eff.left - mark.right).toFixed(2), circle: +(adv.left - uc.right).toFixed(2), order };
+        });
+        ok(g.order === "mdl fast eff uc advr" && Math.abs(g.model - 4) <= 1.05 && Math.abs(g.tip - 5.8) <= 1.05 && Math.abs(g.circle - 3) <= 1.05,
+          `${tag}: the mark 4 px from the model, the next tag 5.8 px from its tip, the circle 3 px after UC (${JSON.stringify(g)})`);
+      }
       const all = await page.locator("#week .card").evaluateAll((els: HTMLElement[]) => els.length);
       let spills = 0;
       for (let i = 0; i < all; i++) if (!(await metaOf(page.locator("#week .card").nth(i))).fits) spills++;
@@ -995,6 +1020,171 @@ try {
     }
   }
 
+  // Cloud sessions (with --edge the demo writes a made-up Claude app cache: three cloud sessions
+  // and a local one the server leaves out). Each is a card in Active with a solid cloud after
+  // its state, in the tag's ink (beside the time in the compact view, where the tag goes); the
+  // cache's words under the title; the repository or No repo, the branch and "Synced 3m ago"
+  // on one line in the foot, inside the card; no pin, answers, pencil, mic or Allow. The one
+  // waiting on you is amber and counted in the header; the tooltip says where it runs, how it
+  // acts and where it started; a click or ⌘↩ opens it in the Claude app. In every window size.
+  {
+    const CLOUDS = [
+      { title: "Triage the flaky integration tests", words: "", repo: "", branch: "", needs: true, tip: ["Started in the mobile app"] },
+      { title: "Upgrade the image pipeline to the new encoder", words: "", repo: "image-service", branch: "c/encoder-upgrade", needs: false, tip: ["acme/image-service", "Auto mode"] },
+      { title: "Write the release notes for 3.1", words: "", repo: "docs-site", branch: "c/release-notes-3-1", needs: false, tip: ["acme/docs-site"] },
+    ];
+    const st = (await (await fetch(`${base}/api/state`)).json()) as any;
+    // The words under the title are the server's, as given.
+    for (const w of CLOUDS) w.words = st.sessions.find((x: any) => x.kind === "cloud" && x.title === w.title)?.cloud?.words ?? "?";
+    const cloudSids = st.sessions.filter((x: any) => x.kind === "cloud").map((x: any) => x.sid);
+    ok(cloudSids.length === 3 && cloudSids.every((x: string) => x.startsWith("cloud:")),
+      `cloud: the demo's three cloud sessions are in the state, and not its local one (${cloudSids.length})`);
+    const att = (st.attention || []).find((a: any) => cloudSids.includes(a.sid));
+    ok(!!att && att.words === "Answer in the Claude app", `cloud: the one waiting on you is in the attention list (${JSON.stringify(att)})`);
+    const cloudOf = (c: any) => c.evaluate((el: HTMLElement) => {
+      const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      const pad = { l: parseFloat(cs.paddingLeft), r: parseFloat(cs.paddingRight) };
+      const shown = (x: Element | null) => !!x && (x as HTMLElement).getClientRects().length > 0 && getComputedStyle(x).visibility !== "hidden";
+      const tagEl = el.querySelector(".top > .tag") as HTMLElement;
+      const mark = el.querySelector(".top > .tag .cloud-mark svg") as SVGElement | null;
+      const at = el.querySelector(".time .cloud-at svg") as SVGElement | null;
+      const vis = shown(mark) ? mark : shown(at) ? at : null;
+      const tags = el.querySelector(":scope > .tags") as HTMLElement | null;
+      const parts = tags && shown(tags) ? [...tags.children].filter(shown).map((x) => {
+        const b = x.getBoundingClientRect();
+        return { cls: (x as HTMLElement).className, text: (x as HTMLElement).innerText.trim(), mid: b.top + b.height / 2, left: b.left, right: b.right, font: getComputedStyle(x).fontFamily };
+      }) : [];
+      const inside = [...el.querySelectorAll("*")].filter(shown).every((x) => { const b = x.getBoundingClientRect(); return b.width === 0 || (b.right <= r.right + 0.5 && b.left >= r.left - 0.5 && b.bottom <= r.bottom + 0.5); });
+      return {
+        cls: el.className, tag: shown(tagEl) ? tagEl.innerText.trim() : "", mark: vis ? { fill: getComputedStyle(vis.querySelector("path")!).fill, stroke: getComputedStyle(vis.querySelector("path")!).stroke, color: getComputedStyle(vis).color, ink: getComputedStyle(shown(tagEl) ? tagEl : el.querySelector(".time")!).color, inTag: vis === mark } : null,
+        detail: (el.querySelector(".detail") as HTMLElement).innerText.trim(), parts, inside, ago: (el.querySelector(".time .ago") as HTMLElement).innerText.trim(),
+        contentRight: r.right - pad.r, height: r.height, bg: cs.backgroundColor,
+        none: !el.querySelector("[data-pin], [data-mic], [data-type], [data-permit], [data-answer], .ans, .say-b"),
+        gap: !!el.querySelector(".pin-b.gap"), tip: el.title, aria: el.getAttribute("aria-label") ?? "",
+        sideways: document.documentElement.scrollWidth > innerWidth + 1,
+      };
+    });
+    for (const size of SIZES) for (const mode of ["", "?embed"]) {
+      if (mode && size.name !== "tall" && size.name !== "narrow") continue;
+      const tag = `cloud, ${size.name}${mode ? " in the app" : ""}`;
+      const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 2 });
+      await catchOpens(page);
+      await page.goto(base + "/" + mode);
+      await page.waitForSelector('#week .card[data-sid^="cloud:"]');
+      await settle(page);
+      const wide = size.width >= 640, strip = size.width < 300;
+      ok((await page.locator('#week .card[data-sid^="cloud:"]').count()) === 3, `${tag}: three cloud cards in Active`);
+      // A local card's height and an amber one's color, to compare with.
+      const ref = await page.evaluate(() => {
+        const local = [...document.querySelectorAll("#week .grid > .card:not([data-sid^='cloud:'])")] as HTMLElement[];
+        const amber = local.find((c) => c.matches(".asks:not(.stale)"));
+        return { h: local[0]?.getBoundingClientRect().height ?? 0, amber: amber ? getComputedStyle(amber).backgroundColor : "" };
+      });
+      for (const want of CLOUDS) {
+        const c = card(page, want.title);
+        await c.scrollIntoViewIfNeeded();
+        await page.mouse.move(1, 1);
+        await settle(page);
+        const g = await cloudOf(c);
+        const name = `${tag}, "${want.title}"`;
+        ok(!!g.mark && g.mark.fill !== "none" && g.mark.stroke === "none" && g.mark.color === g.mark.ink && g.mark.inTag === wide,
+          `${name}: a solid cloud in the ${wide ? "state tag" : "time"}, in its ink (${JSON.stringify(g.mark)})`);
+        if (wide) ok(g.tag === (want.needs ? "Needs you" : want.title.startsWith("Upgrade") ? "Working" : "Done"), `${name}: its state's words before the cloud (${g.tag})`);
+        ok(g.detail === want.words, `${name}: the cache's words under the title (${g.detail})`);
+        // Its time: how long it has waited on you, or when the cache saw it change.
+        ok(want.needs ? /^\d+m$/.test(g.ago) : want.title.startsWith("Upgrade") ? /^updated \d+m ago$/.test(g.ago) : /^\d+m ago$/.test(g.ago), `${name}: its time says ${g.ago}`);
+        ok(g.none && g.gap, `${name}: no pin, answers, pencil, mic or Allow; the pin's place kept`);
+        ok(g.inside && !g.sideways, `${name}: everything inside the card, nothing sideways`);
+        if (wide) ok(Math.abs(g.height - ref.h) < 1, `${name}: a local card's height (${g.height}, ${ref.h})`);
+        ok(want.needs ? g.cls.includes("asks") && !g.cls.includes("stale") && (!ref.amber || g.bg === ref.amber) : !g.cls.includes("asks"),
+          `${name}: ${want.needs ? "amber, as a local card that needs you" : "not amber"} (${g.cls}, ${g.bg})`);
+        ok(g.tip.startsWith("A cloud session") && g.tip.endsWith("Opens in the Claude app") && want.tip.every((w) => g.tip.includes(w)), `${name}: the tooltip (${JSON.stringify(g.tip)})`);
+        ok(g.aria.includes("Cloud session") && g.aria.includes(want.words.split(" · ")[0]), `${name}: VoiceOver hears a cloud session and its words`);
+        if (strip) { ok(g.parts.length === 0, `${name}: no foot in a strip`); continue; }
+        const texts = g.parts.map((p: any) => p.text);
+        const asof = g.parts.at(-1);
+        ok(JSON.stringify(texts.slice(0, -1)) === JSON.stringify(want.repo ? [want.repo, want.branch] : ["No repo"]) && /^Synced (just now|\d+m ago)$/.test(asof?.text ?? ""),
+          `${name}: the foot says ${want.repo ? "its repository and branch" : "No repo"}, then when it synced (${JSON.stringify(texts)})`);
+        ok(g.parts.every((p: any) => Math.abs(p.mid - g.parts[0].mid) <= 1.5) && Math.abs(asof.right - g.contentRight) <= 1 && g.parts.every((p: any, i: number) => i === 0 || p.left >= g.parts[i - 1].right),
+          `${name}: the foot on one line, the sync time at the right edge (${JSON.stringify(g.parts.map((p: any) => [Math.round(p.mid), Math.round(p.left), Math.round(p.right)]))}, ${Math.round(g.contentRight)})`);
+        if (want.repo) ok(/mono/i.test(g.parts[0].font) && /mono/i.test(g.parts[1].font), `${name}: the repository and branch in monospace`);
+      }
+      await page.screenshot({ path: join(OUT, `${size.name}${mode ? "-app" : ""}-cloud.png`) });
+      // The header counts the one waiting on you with the rest.
+      const n = (await (await fetch(`${base}/api/state`)).json() as any).needs;
+      const head = await page.locator('#counts [data-pop="needs"]').getAttribute("aria-label");
+      ok(head === `${n} ${n === 1 ? "needs you" : "need you"}`, `${tag}: the header's count includes it (${head}, ${n})`);
+      // A click, and ⌘↩ on a focused card, open it in the Claude app.
+      const up = card(page, CLOUDS[1].title), sid = await sidOf(up);
+      ok(await opensFor(page, sid, () => up.click()), `${tag}: a click opens the cloud session (${sid})`);
+      await up.focus();
+      ok(await opensFor(page, sid, () => page.keyboard.press("Meta+Enter")), `${tag}: ⌘↩ opens it`);
+      await page.close();
+    }
+    // A cloud session older than Active's window is a row of the rest of the week: its solid
+    // cloud beside its time, its repository, no pin. The page gets the demo's state with the
+    // release notes three hours older, through a stand-in for its stream.
+    for (const size of [SIZES[0], SIZES[3]]) {
+      const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 2 });
+      await catchOpens(page);
+      await page.addInitScript(() => { (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; }; });
+      await page.goto(base + "/");
+      await page.waitForFunction(() => (window as any).__es?.onmessage);
+      await page.evaluate(() => (window as any).__es.onopen?.());
+      const now = (await (await fetch(`${base}/api/state`)).json()) as any;
+      const old = now.sessions.find((x: any) => x.kind === "cloud" && x.title === CLOUDS[2].title);
+      old.last = old.since = Date.now() - 3 * 36e5;
+      await page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify({ ...now, now: Date.now() }));
+      const row = page.locator("#week .hrow", { has: page.locator(".htitle", { hasText: CLOUDS[2].title }) });
+      await row.waitFor();
+      await row.scrollIntoViewIfNeeded();
+      await settle(page);
+      const r = await row.evaluate((el: HTMLElement) => {
+        const m = el.querySelector(".htime .hcloud svg") as SVGElement | null, t = el.querySelector(".htime .ht") as HTMLElement;
+        const mb = m?.getBoundingClientRect(), tb = t.getBoundingClientRect();
+        return { mark: m && mb!.width > 0 ? getComputedStyle(m.querySelector("path")!).fill : "none", beside: !!mb && mb.right <= tb.left + 0.5 && Math.abs((mb.top + mb.bottom) / 2 - (tb.top + tb.bottom) / 2) <= 2,
+          pin: !!el.querySelector("[data-pin]"), tip: el.title, aria: el.getAttribute("aria-label") ?? "", folder: (el.querySelector(".tag.name") as HTMLElement | null)?.innerText.trim() ?? "" };
+      });
+      ok(r.mark !== "none" && r.beside && !r.pin && r.tip.startsWith("A cloud session in acme/docs-site") && r.aria.includes("Cloud session") && (size.width < 300 || r.folder === "docs-site"),
+        `cloud, a row in ${size.name}: a solid cloud beside its time, its repository, no pin (${JSON.stringify(r)})`);
+      await page.screenshot({ path: join(OUT, `${size.name}-cloud-row.png`) });
+      await page.close();
+    }
+    // A working cloud session that won't open a draft PR has no words under its title: its card
+    // keeps a local card's height, its top line and foot, with nothing out of place. The page gets
+    // the demo's state with that setting gone, through the stand-in stream, in every window size.
+    for (const size of SIZES) {
+      const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 2 });
+      await catchOpens(page);
+      await page.addInitScript(() => { (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; }; });
+      await page.goto(base + "/");
+      await page.waitForFunction(() => (window as any).__es?.onmessage);
+      await page.evaluate(() => (window as any).__es.onopen?.());
+      const now = (await (await fetch(`${base}/api/state`)).json()) as any;
+      const up = now.sessions.find((x: any) => x.kind === "cloud" && x.title === CLOUDS[1].title);
+      up.cloud = { ...up.cloud, draftPr: false, words: "" };
+      await page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify({ ...now, now: Date.now() }));
+      const c = card(page, CLOUDS[1].title);
+      await c.waitFor();
+      await c.scrollIntoViewIfNeeded();
+      await page.mouse.move(1, 1);
+      await settle(page);
+      const h = await page.evaluate(() => {
+        const local = document.querySelector("#week .grid > .card:not([data-sid^='cloud:'])") as HTMLElement | null;
+        return local?.getBoundingClientRect().height ?? 0;
+      });
+      const g = await cloudOf(c);
+      const name = `cloud, ${size.name}, working with no draft PR`;
+      ok(g.detail === "", `${name}: nothing under the title (${JSON.stringify(g.detail)})`);
+      ok(/^updated \d+m ago$/.test(g.ago) && !!g.mark, `${name}: its time and its cloud as before (${g.ago})`);
+      ok(g.inside && !g.sideways, `${name}: everything inside the card, nothing sideways`);
+      if (size.width >= 640) ok(Math.abs(g.height - h) < 1, `${name}: a local card's height (${g.height}, ${h})`);
+      if (size.width >= 300) ok(g.parts.length === 3 && /^Synced /.test(g.parts.at(-1).text), `${name}: its foot as before (${JSON.stringify(g.parts.map((p: any) => p.text))})`);
+      await c.screenshot({ path: join(OUT, `${size.name}-cloud-no-pr.png`) });
+      await page.close();
+    }
+  }
+
   // The rest changes the demo's sessions for good, so it runs once, in the app's window and
   // in the compact view.
   for (const size of [{ name: "wide", width: 1280, height: 900 }, { name: "compact", width: 600, height: 900 }]) {
@@ -1406,8 +1596,33 @@ try {
       else await page.waitForTimeout(1300);
       const o2 = await order();
       ok(o2[o2.length - 1] === held, `${tag}: off the cards, they go where they belong (${o2.indexOf(held) + 1} of ${o2.length})`);
-      await page.evaluate((st: string) => (window as any).__es.onmessage({ data: st }), orig);
-      await page.waitForTimeout(900);
+      // Back to the real order: while the cards glide, nothing in a card's top line or foot moves
+      // inside its card. The layout motion holds each element where it was and lets loose icons
+      // and words flow, so a loose one after an element used to slide under the model.
+      const shifts = await page.evaluate(async (st: string) => {
+        const w = window as any;
+        const all = () => [...document.querySelectorAll("#week .grid > .card")] as HTMLElement[];
+        // Only what's drawn: a part hidden in this layout (display: none) has no place to keep.
+        const parts = (c: Element) => ([...c.querySelectorAll(".top > .tag > *, .top .time > *, .ans > *, .ans .a-b > *, .tags > *")] as HTMLElement[]).filter((t) => t.getClientRects().length > 0);
+        const at = new Map<Element, number>();
+        for (const c of all()) { const cr = c.getBoundingClientRect(); for (const t of parts(c)) at.set(t, t.getBoundingClientRect().left - cr.left); }
+        const out = new Set<string>();
+        const t0 = performance.now();
+        w.__es.onmessage({ data: st });
+        while (performance.now() - t0 < 900) {
+          await new Promise((r) => requestAnimationFrame(r));
+          for (const c of all()) {
+            const cr = c.getBoundingClientRect();
+            for (const t of parts(c)) {
+              const x0 = at.get(t);
+              const x = t.getBoundingClientRect().left - cr.left;
+              if (x0 !== undefined && Math.abs(x - x0) > 1.5) out.add(`${(c.querySelector(".title")?.textContent ?? "").slice(0, 24)}: ${t.getAttribute("class") || t.tagName} ${x0.toFixed(0)} → ${x.toFixed(0)}`);
+            }
+          }
+        }
+        return [...out];
+      }, orig);
+      ok(!shifts.length, `${tag}: while the cards glide, nothing inside them moves${shifts.length ? ` (${shifts.slice(0, 4).join("; ")})` : ""}`);
     }
     const c = card(page, SAY);
     const mic = c.locator("[data-mic]");
@@ -1445,15 +1660,22 @@ try {
       const tuck = ke ? parseFloat(getComputedStyle(ke).borderBottomLeftRadius) || 0 : 0; // it starts under the card's round corners
       const ty = new DOMMatrix(getComputedStyle(d).transform).m42 || 0;
       const side = !k || (above ? Math.abs(r.bottom - ty - (k.top + tuck)) <= 1 : Math.abs(r.top - ty - (k.bottom - tuck)) <= 1);
-      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, above, side, out, cut, inWindow: r.left >= 0 && r.right <= innerWidth && r.right <= c.right + 8,
+      // It ends flush with a card's far edge in its column, on the side it opens to: the next
+      // card's, or a farther one's when it needs more room. Past the last card, it's free.
+      const there = !k ? [] : ([...document.querySelectorAll("#week .grid > .card")] as HTMLElement[]).map((x) => x.getBoundingClientRect())
+        .filter((b) => Math.abs(b.left - k.left) <= 1 && (above ? b.bottom <= k.top + 1 : b.top >= k.bottom - 1));
+      const edge = above ? r.top - ty : r.bottom - ty;
+      const far = there.length ? (above ? Math.min(...there.map((b) => b.top)) : Math.max(...there.map((b) => b.bottom))) : 0;
+      const cover = !there.length || there.some((b) => Math.abs(edge - (above ? b.top : b.bottom)) <= 1) || (above ? edge < far - 1 : edge > far + 1);
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, above, side, cover, out, cut, inWindow: r.left >= 0 && r.right <= innerWidth && r.right <= c.right + 8,
         flush: !k || (Math.abs(r.left - k.left) <= 1 && Math.abs(r.width - k.width) <= 1), open: d.classList.contains("open") && d.style.display !== "none",
         micOn: !!mic?.classList.contains("on") && mic?.getAttribute("aria-expanded") === "true", micTop: m?.top ?? 0, micBottom: m?.bottom ?? 0 };
     }, sid);
     const fits = async (what: string, settle = 400) => {
       await page.waitForTimeout(settle); // it grows to its new height first
       const g = await geo();
-      ok(!!g && g.open && g.inWindow && g.side && g.flush && !g.out.length && !g.cut.length,
-        `${tag}: ${what}: the composer opens ${g?.above ? "above" : "below"} its card, flush and as wide, inside the window${g?.out.length ? `, out: ${g.out}` : ""}${g?.cut.length ? `, cut: ${g.cut}` : ""}${g && !g.inWindow ? `, at ${Math.round(g.left)}–${Math.round(g.right)}` : ""}`);
+      ok(!!g && g.open && g.inWindow && g.side && g.flush && g.cover && !g.out.length && !g.cut.length,
+        `${tag}: ${what}: the composer opens ${g?.above ? "above" : "below"} its card, flush and as wide, covering the next card to its edge${g && !g.cover ? " (not flush with the next card)" : ""}, inside the window${g?.out.length ? `, out: ${g.out}` : ""}${g?.cut.length ? `, cut: ${g.cut}` : ""}${g && !g.inWindow ? `, at ${Math.round(g.left)}–${Math.round(g.right)}` : ""}`);
       return g;
     };
     const unchanged = async (before: any, what: string) => {
@@ -1914,6 +2136,99 @@ try {
     await page.evaluate(() => (window as any).csm.setView("week"));
     await settle(page);
     ok(!(await content(page)).sideways, `${tag}: nothing spills sideways`);
+    // The pencil: the same drawer, at its text box, to write the answer instead.
+    {
+      const pen = c.locator("[data-type]");
+      const isOn = (l: any) => l.evaluate((el: HTMLElement) => el.classList.contains("on"));
+      const box = () => page.evaluate(() => {
+        const d = document.getElementById("dict"), ta = d?.querySelector("textarea") as HTMLTextAreaElement | null;
+        return { cls: d?.className ?? "", focused: !!ta && document.activeElement === ta, value: ta?.value ?? null, ph: ta?.placeholder, label: d?.getAttribute("aria-label"), note: d?.querySelector(".d-say.note")?.textContent ?? "" };
+      });
+      await c.scrollIntoViewIfNeeded();
+      ok((await pen.getAttribute("aria-label")) === "Write an answer" && !!(await pen.getAttribute("title")) && (await pen.getAttribute("aria-haspopup")) === "dialog", `${tag}: the pencil has its label, tip and popup`);
+      const pb = (await pen.boundingBox())!, mb = (await mic.boundingBox())!;
+      ok(Math.abs(mb.x - (pb.x + pb.width) - 4) <= 1 && Math.abs(pb.y - mb.y) <= 0.5 && pb.width === mb.width, `${tag}: the pencil sits 4 px before the mic, on its line, as big (${JSON.stringify({ gap: +(mb.x - pb.x - pb.width).toFixed(1), w: pb.width })})`);
+      await pen.click();
+      await page.waitForTimeout(250);
+      const b0 = await box();
+      ok(/\breview\b/.test(b0.cls) && /\btyped\b/.test(b0.cls) && b0.focused && b0.value === "" && b0.ph === "Write your answer…" && b0.label === "Write an answer" && (await isOn(pen)) && !(await isOn(mic)),
+        `${tag}: the pencil opens the drawer at an empty text box, focused, the pencil on (${JSON.stringify(b0)})`);
+      ok(!(await said()).length, `${tag}: writing asks the app for nothing`);
+      await fits("writing");
+      await shot("13-writing");
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(150);
+      ok((await box()).note === "Write something first.", `${tag}: Return with nothing written says to write first`);
+      await page.keyboard.press("Escape");
+      await D.waitFor({ state: "detached", timeout: 2000 }).catch(() => {});
+      ok(!(await D.count()) && !(await isOn(pen)) && (await page.evaluate(() => document.activeElement?.hasAttribute("data-type"))), `${tag}: Esc closes it and puts the focus back on the pencil`);
+      // From a dictation on the card: the words heard so far go into the box, and the app stops.
+      await mic.click();
+      await app({ sid, state: "listening", text: "Merge it after", level: 0.4 });
+      await said();
+      await pen.click();
+      await page.waitForTimeout(250);
+      const b1 = await box();
+      ok(/\btyped\b/.test(b1.cls) && b1.value === "Merge it after" && b1.focused && JSON.stringify(await said()) === JSON.stringify([{ cmd: "cancel" }]) && (await isOn(pen)) && !(await isOn(mic)),
+        `${tag}: the pencil while dictating keeps the words in the box and stops the app (${JSON.stringify(b1)})`);
+      await app({ sid, state: "canceled" });
+      await page.waitForTimeout(100);
+      ok((await D.count()) === 1 && (await box()).value === "Merge it after", `${tag}: the app's late "canceled" leaves the box you write in`);
+      await pen.click();
+      await D.waitFor({ state: "detached", timeout: 2000 }).catch(() => {});
+      ok(!(await D.count()), `${tag}: a second press on the pencil closes it`);
+      // Written, then the mic on the same card: the written words stay, and what you say follows them.
+      await pen.click();
+      await page.waitForTimeout(250);
+      await page.keyboard.type("Merge it");
+      await mic.click();
+      await said();
+      await app({ sid, state: "listening", text: "after the review", level: 0.4 });
+      await page.waitForTimeout(100);
+      const heard = await page.evaluate(() => (document.querySelector("#dict .d-words") as HTMLElement | null)?.innerText.trim() ?? "");
+      ok(heard === "Merge it after the review", `${tag}: the mic after writing keeps the written words, and what you say follows them (${heard})`);
+      await app({ sid, state: "canceled" });
+      await D.waitFor({ state: "detached", timeout: 2000 }).catch(() => {});
+      // Written words that end with the send phrase don't send: only what you say counts.
+      await pen.click();
+      await page.waitForTimeout(250);
+      await page.keyboard.type("Ship it, send message");
+      await mic.click();
+      await said();
+      await app({ sid, state: "listening", text: "today", level: 0.4 });
+      await page.waitForTimeout(1500);
+      const sent = await said();
+      ok(!sent.some((m: any) => m.cmd === "stop"), `${tag}: written words ending with the send phrase don't send it (${JSON.stringify(sent)})`);
+      await app({ sid, state: "canceled" });
+      await D.waitFor({ state: "detached", timeout: 2000 }).catch(() => {});
+      // A retry after an error starts empty, without the words of the dictation before it.
+      await mic.click();
+      await app({ sid, state: "listening", text: "Old words", level: 0.4 });
+      await app({ sid, state: "error", error: "failed" });
+      await page.waitForTimeout(100);
+      await page.locator('#dict [data-dict="retry"]').click();
+      await said();
+      await page.waitForTimeout(100);
+      const again = await page.evaluate(() => (document.querySelector("#dict .d-words") as HTMLElement | null)?.innerText.trim() ?? "");
+      ok(!again.includes("Old words"), `${tag}: a retry starts empty (${again})`);
+      await app({ sid, state: "canceled" });
+      await D.waitFor({ state: "detached", timeout: 2000 }).catch(() => {});
+      // Written and sent with Return: the words go as an answer, on one line.
+      await pen.click();
+      await page.waitForTimeout(250);
+      await page.keyboard.type("Ship it  after the review");
+      // The server takes it (the route itself is checked above and in scenarios): earlier steps
+      // replayed made-up turns, so the demo's own state can't be relied on here.
+      await page.route(`**/api/answer/${sid}`, (r: any) => r.fulfill({ status: 204 }));
+      const reqT = page.waitForRequest((r: any) => r.url().endsWith(`/api/answer/${sid}`) && r.method() === "POST");
+      await page.keyboard.press("Enter");
+      const sentT = await reqT;
+      const bodyT = JSON.parse(sentT.postData() ?? "{}");
+      ok(bodyT.text === "Ship it after the review" && typeof bodyT.since === "number" && sentT.headers()["x-csm-key"] === DEMO_PAGE_KEY, `${tag}: written words go with Return, on one line, with the page key (${bodyT.text})`);
+      await D.waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
+      ok(!(await D.count()), `${tag}: sent, the drawer goes`);
+      await page.unroute(`**/api/answer/${sid}`);
+    }
     await page.close();
   }
 
@@ -1962,6 +2277,42 @@ try {
     await page.waitForTimeout(300);
     await page.screenshot({ path: join(OUT, "no-key.png") });
     ok(errors.length === 0, `no key: nothing errors (${errors.join(" | ").slice(0, 200)})`);
+    await page.close();
+  }
+
+  // The scroll log (a bug hunt): off unless the app sets window.__csmScrollLog, and then a scroll
+  // no wheel, key, touch or press made goes into local storage with its numbers and what the
+  // page had just done; one from the wheel doesn't.
+  {
+    const off = await browser.newPage({ viewport: { width: 1280, height: 560 } });
+    await off.goto(base + "/?embed");
+    await off.waitForSelector("#week .card");
+    await settle(off);
+    await off.evaluate(() => localStorage.removeItem("csm-scroll-log"));
+    await off.waitForTimeout(800);
+    await off.evaluate(() => { document.getElementById("content")!.scrollTop += 240; });
+    await off.waitForTimeout(200);
+    ok((await off.evaluate(() => localStorage.getItem("csm-scroll-log"))) === null, "scroll log: off unless the app turns it on, nothing is kept");
+    await off.close();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 560 } });
+    await page.addInitScript(() => { (window as any).__csmScrollLog = true; });
+    await page.goto(base + "/?embed");
+    await page.waitForSelector("#week .card");
+    await settle(page);
+    const log = () => page.evaluate(() => JSON.parse(localStorage.getItem("csm-scroll-log") || "[]"));
+    await page.evaluate(() => localStorage.removeItem("csm-scroll-log"));
+    await page.waitForTimeout(800);
+    await page.evaluate(() => { document.getElementById("content")!.scrollTop += 240; });
+    await page.waitForTimeout(200);
+    const l1 = await log();
+    const e = l1[l1.length - 1];
+    ok(l1.length === 1 && e.to - e.from >= 200 && typeof e.h === "number" && e.view === "week" && "did" in e && Object.keys(e).length === 12 && e.h0 <= e.h,
+      `scroll log: a scroll nothing asked for is kept, numbers only (${JSON.stringify(e)})`);
+    const box = (await page.locator("#content").boundingBox())!;
+    await page.mouse.move(box.x + 200, box.y + 200);
+    await page.mouse.wheel(0, 300);
+    await page.waitForTimeout(400);
+    ok((await log()).length === 1, "scroll log: one from the wheel isn't");
     await page.close();
   }
 

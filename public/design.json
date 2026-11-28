@@ -1,13 +1,13 @@
 {
   "name": "mac-app-design",
-  "version": "0.16.0",
+  "version": "0.18.0",
   "repo": "creative-context/mac-app-design",
-  "commit": "9f92d914322b",
+  "commit": "fa7ed4f3f017",
   "files": {
-    "design-tokens.css": "ecc308aa9ae0ef5319e1b12a9af43e914f9dea0456b19bc16e0ba6eb14c10eb5",
-    "design-base.css": "8b4965ed78b0eb26f047dc8574ccbbe649c145dca8f520bc80de1a4c0fbea73b",
-    "design-components.css": "602e45915d34c0a1e5db704b6acb4c2241ba1a1be58c307c33301551a958e280",
-    "design-dataviz.css": "29ad24435e6a1a46027f9e010786ba015cfa2d67dc5102c203a7e8321e762b59",
-    "design-icons.js": "2fb6e1a8f41d73d2cf2ba6bdbcc711d968eb3d7eeb1f76b6426b9a107b99c69d"
+    "design-tokens.css": "c0b32d79c0fc259313149e03bdc833ea5eda25b55cc1fa082244fae09befc466",
+    "design-base.css": "1e0ca2b6f45544f2e4f88af591612a02e358240b2764ee6dd083589ff2e5ece7",
+    "design-components.css": "9c8b4d2078f4afb08213e538bd30cc7250b36dd15218a8d9a55c67eeef6c5d18",
+    "design-dataviz.css": "40925976c81e51059a8e0365f2a694c3a4dbf871186c53696ef3712ed88e4857",
+    "design-icons.js": "1a1f2b9f0e08579431ca19aad772a6c2cff321285a4634b7dee86fc1fe55c5ed"
   }
 }

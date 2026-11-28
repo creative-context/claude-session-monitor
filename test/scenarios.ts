@@ -4,7 +4,7 @@
 //
 //   bun test/scenarios.ts
 
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import { describeCron, nextRun, parseCron, prevRun } from "../cron.ts";
 import { createHmac } from "node:crypto";
 import { playMod } from "./answer-mod.ts";
 import { DEMO_PAGE_KEY as TEST_PAGE_KEY, demoKeyHash, makeNonce, pageHeaders, pluginProofOf, proofOf, readPluginKey } from "./keys.ts";
+import { cacheBytes, madeUpCache, writeCache } from "./cloud-cache.ts";
 
 const PORT = 4749; // not the demo's 4748, so both can run at once
 const dir = mkdtempSync(join(tmpdir(), "csm-test-"));
@@ -712,6 +713,15 @@ ev(id(148), { ev: "Stop", t: Date.now() - 60_000 });
   ev(id(149), { ev: "UserPromptSubmit", prompt: "Sort the plant list", tp, t: Date.now() - 90_000 });
   ev(id(149), { ev: "Stop", tp, t: Date.now() - 80_000 });
 }
+// 203. Fast mode, from the reply itself (usage.speed), in the app or a terminal: 203's last
+// reply ran fast (a line with no speed after it says nothing either way); 204 went back to
+// standard. 149's replies don't say, so it shows none.
+for (const [n, speeds] of [[203, ["standard", "fast", undefined]], [204, ["fast", "standard"]]] as const) {
+  const tp = transcript(`t${n}.jsonl`, speeds.map((speed, i) => ({ type: "assistant",
+    message: { model: "claude-opus-5-5", ...(speed ? { usage: { speed } } : {}), content: [{ type: "text", text: `Step ${i + 1} of the rename.` }] } })));
+  ev(id(n), { ev: "UserPromptSubmit", prompt: "Rename the helpers", tp, t: Date.now() - 70_000 });
+  ev(id(n), { ev: "Stop", tp, t: Date.now() - 65_000 });
+}
 
 // 190–202. The model that advises a session while one is turned on, from its transcript: the
 // row turning it on or off (an advisor_tool attachment) or a call to it (a server tool, no hook
@@ -771,6 +781,25 @@ ev(id(200), { ev: "UserPromptSubmit", prompt: "Plan the beds 200", tp: tp200 });
 ev(id(200), { ev: "Stop", tp: tp200 });
 
 const bad = mkdtempSync(join(tmpdir(), "csm-test-bad-")); // a folder with a broken database
+
+// 500–507. Cloud sessions, from a made-up copy of the Claude app's web cache (test/cloud-cache.ts).
+// The main server has the cache but not the switch, so it reads nothing (500); a server of its own
+// at the end turns it on (501–507). Tests never read the real cache.
+const web = mkdtempSync(join(tmpdir(), "csm-test-web-"));
+const archived = {
+  id: "session_01ArchivedRenameFlags0", title: "Rename the old flags", environment_kind: "anthropic_cloud", session_status: "archived",
+  status_bucket: "completed", created_at: new Date(Date.now() - 50 * 60_000).toISOString(), updated_at: new Date(Date.now() - 45 * 60_000).toISOString(),
+  tags: [], session_context: { model: "claude-opus-5-5", sources: [], outcomes: [] },
+};
+// 508. Blocked, but last updated two days ago (the Claude app was closed): it still shows, but no longer needs you.
+const staleAsk = {
+  id: "session_01StaleBlockedQuestion", title: "Choose the cache size", environment_kind: "anthropic_cloud", session_status: "idle",
+  status_bucket: "blocked", post_turn_summary: { status_category: "need_input" }, created_at: new Date(Date.now() - 50 * 3600_000).toISOString(),
+  updated_at: new Date(Date.now() - 48 * 3600_000).toISOString(), tags: [], session_context: { model: "claude-opus-5-5", sources: [], outcomes: [] },
+};
+const webNow = Date.now();
+const cloudExtra = [archived, staleAsk];
+const cacheFile = writeCache(web, madeUpCache(webNow, cloudExtra));
 // What the server prints, as the app's server.log would hold it; its errors still show here.
 let serverOutput = "";
 const keep = async (stream: ReadableStream<Uint8Array>, echo: boolean) => {
@@ -780,10 +809,12 @@ const keep = async (stream: ReadableStream<Uint8Array>, echo: boolean) => {
     if (echo) process.stderr.write(chunk);
   }
 };
-const start = (d = dir) => {
+const start = (d = dir, extra: Record<string, string> = {}) => {
   const p = Bun.spawn(["bun", join(import.meta.dir, "..", "server.ts")], {
     env: {
-      ...process.env, CSM_PORT: String(PORT), CSM_DIR: d, CSM_ANSWER_GIVE_UP_MS: "3000", CSM_ANSWER_ARRIVE_MS: "15000",
+      ...process.env, CSM_PORT: String(PORT), CSM_DIR: d,
+      // Cloud sessions off unless a test turns them on, and never the real cache.
+      CSM_CLOUD: "", CSM_CLAUDE_WEB: web, ...extra, CSM_ANSWER_GIVE_UP_MS: "3000", CSM_ANSWER_ARRIVE_MS: "15000",
       // A permission's timers, shortened: held 1.5 s a round, its mod gone after 3 s of silence, dropped
       // when its session shows no wait in 3 s, a decision no mod picked up fails after 2 s, and
       // one handed over whose session still waits fails after 3 s.
@@ -827,10 +858,14 @@ const find = (list: any[], n: number) => list.find((s) => s.sid === id(n));
 try {
   let s = await state();
   check("1 late PostToolUse after Stop stays done", find(s, 1)?.status === "done", find(s, 1));
+  check("500 cloud sessions off: a cache there, but no cloud cards and nothing read", !s.some((x: any) => x.kind === "cloud" || String(x.sid).startsWith("cloud:")) &&
+    !serverOutput.includes("cloud sessions"), s.filter((x: any) => x.kind === "cloud"));
   {
     const a = find(s, 148), b = find(s, 149);
     check("148 the app file's model, effort and ultracode reach the card", a?.model === "claude-opus-5-5" && a?.effort === "xhigh" && a?.ultra === true, a);
-    check("149 a terminal session's model is its last reply's, with no effort or ultracode", b?.model === "claude-sonnet-5-5" && !b?.effort && !b?.ultra, b);
+    check("149 a terminal session's model is its last reply's, with no effort or ultracode", b?.model === "claude-sonnet-5-5" && !b?.effort && !b?.ultra && !b?.fast, b);
+    check("203 a last reply that ran in fast mode marks the card fast", find(s, 203)?.fast === true, find(s, 203));
+    check("204 a reply back at standard speed takes the mark off", find(s, 204) && !find(s, 204).fast, find(s, 204));
     // The file changes: effort to medium, ultracode off. A new session makes the server look soon.
     appFile148("medium", false);
     ev(id(150), { ev: "SessionStart", t: Date.now() });
@@ -1746,11 +1781,92 @@ try {
     f = await state();
     check("fill: a restart doesn't add it again", find(f, 401)?.worked === H + 40 * M && find(f, 402)?.worked === H, [find(f, 401)?.worked, find(f, 402)?.worked]);
   }
+
+  // 501–507. Cloud sessions on, on a server of its own, with the made-up cache, looked at every 300 ms.
+  {
+    server.kill();
+    await server.exited;
+    const cdir = mkdtempSync(join(tmpdir(), "csm-test-cloud-"));
+    writeFileSync(join(cdir, "events.jsonl"), "");
+    server = start(cdir, { CSM_CLOUD: "1", CSM_CLOUD_EVERY_MS: "300" });
+    const M = 60_000;
+    const clouds = async () => (await state()).filter((x: any) => x.kind === "cloud");
+    const until = async (ok: (c: any[]) => boolean) => {
+      let c: any[] = [];
+      for (let i = 0; i < 30; i++) { c = await clouds(); if (ok(c)) break; await Bun.sleep(200); }
+      return c;
+    };
+    let c = await until((x) => x.length > 0);
+    const expected = [
+      { sid: "cloud:session_01TriageFlakyTests0000", kind: "cloud", title: "Triage the flaky integration tests", status: "asks", since: webNow - 6 * M, last: webNow - 6 * M,
+        first: webNow - 20 * M, model: "claude-sonnet-5-5", effort: "medium",
+        cloud: { draftPr: false, origin: "ios", mode: "default", asOf: webNow - 3 * M, words: "Answer in the Claude app" }, needsYou: true },
+      { sid: "cloud:session_01UpgradeImagePipeline00", kind: "cloud", title: "Upgrade the image pipeline to the new encoder", status: "working", since: webNow - 2 * M, last: webNow - 2 * M,
+        first: webNow - 9 * M, model: "claude-opus-5-5", effort: "high",
+        cloud: { repo: "image-service", repoFull: "acme/image-service", branch: "c/encoder-upgrade", draftPr: true, origin: "desktop_app", mode: "auto", asOf: webNow - M, words: "Will open a draft PR" }, needsYou: false },
+      { sid: "cloud:session_01ReleaseNotesThreeOne0", kind: "cloud", title: "Write the release notes for 3.1", status: "done", since: webNow - 25 * M, last: webNow - 25 * M,
+        first: webNow - 40 * M, model: "claude-haiku-4-5", effort: "low",
+        cloud: { repo: "docs-site", repoFull: "acme/docs-site", branch: "c/release-notes-3-1", draftPr: true, origin: "desktop_app", mode: "default", asOf: webNow - 3 * M, words: "Ready for review" }, needsYou: false },
+    ];
+    const three = c.filter((x) => !x.sid.includes("Stale"));
+    check("501 cloud sessions on: the three made-up sessions as cards, as the contract says, most urgent first, with no time working",
+      three.length === 3 && expected.every((e, i) => Bun.deepEquals(three[i], e)), c);
+    const stale = c.find((x) => x.sid.includes("Stale"));
+    check("508 a cloud session blocked since two days ago still shows but no longer needs you, by the local rule",
+      stale?.status === "asks" && stale.needsYou === false && !snap.attention.some((a: any) => a.id === stale.sid) && c.indexOf(stale) === 1, stale);
+    check("502 a bridge row (a local session) is ignored, and a session in two lists is one card, from the fresher list",
+      !c.some((x) => x.sid.includes("Bridge")) && c.filter((x) => x.sid.includes("Upgrade")).length === 1 && c.find((x) => x.sid.includes("Upgrade"))?.cloud.asOf === webNow - M, c.map((x) => x.sid));
+    check("503 an archived cloud session isn't sent", !c.some((x) => x.sid.includes("Archived")), c.map((x) => x.sid));
+    const att = snap.attention.find((a: any) => a.id === "cloud:session_01TriageFlakyTests0000");
+    check("504 one that waits on you is in attention, with its words, and counts", att?.kind === "session" && att.words === "Answer in the Claude app" &&
+      att.sid === att.id && snap.attention.length === 1 && snap.needs === 1, snap.attention);
+    const sid = encodeURIComponent("cloud:session_01TriageFlakyTests0000");
+    const post = (path: string, headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${PORT}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ pinned: true, text: "Yes" }) });
+    const statuses = [
+      (await post(`/api/pin/${sid}`, { "x-csm": "1" })).status,
+      (await post(`/api/answer/${sid}`, pageHeaders())).status,
+      (await post(`/api/open/${encodeURIComponent("cloud:session_01NotInTheList00000")}`, { "x-csm": "1" })).status,
+      (await post(`/api/open/${sid}`)).status, // no header: refused, nothing opened
+    ];
+    await Bun.sleep(2300); // past the 2 s write
+    const db = new Database(join(cdir, "sessions.db"), { readonly: true });
+    const rows = db.query("SELECT COUNT(*) AS n FROM sessions WHERE sid LIKE 'cloud:%'").get() as { n: number };
+    db.close();
+    check("505 never in History or sessions.db, and the local routes refuse them; open refuses one it doesn't list, or without its header",
+      !(await history()).sessions?.some((x: any) => String(x.sid).startsWith("cloud:")) && rows.n === 0 && statuses[0] === 404 && statuses[1] === 404 && statuses[2] === 404 && statuses[3] !== 204, [rows.n, statuses]);
+    // 506. A file rewritten with the same time and size isn't read again; once its time changes, it is.
+    // A whole second, so the time put back is exactly the one read (a Date would drop its fraction).
+    const second = Math.floor(Date.now() / 1000) - 5;
+    utimesSync(cacheFile, second, second);
+    await Bun.sleep(1000);
+    const renamed = madeUpCache(webNow, cloudExtra);
+    (renamed.clientState.queries[2] as any).state.data.pages[0].data[0].title = "Triage the flaky integration TESTS";
+    writeFileSync(cacheFile, cacheBytes(renamed));
+    utimesSync(cacheFile, second, second);
+    await Bun.sleep(1200);
+    const same = (await clouds()).find((x) => x.sid.includes("Triage"))?.title;
+    utimesSync(cacheFile, new Date(), new Date());
+    c = await until((x) => x.some((y) => y.title.endsWith("TESTS")));
+    check("506 the cache is read again only when its file changes", same === "Triage the flaky integration tests" && c.some((x) => x.title === "Triage the flaky integration TESTS"), [same, c.map((x) => x.title)]);
+    // 507. A damaged cache: cut short, then not a cache at all. No cloud cards, one line in the log, the server goes on.
+    const good = cacheBytes(madeUpCache(webNow, cloudExtra));
+    writeFileSync(cacheFile, good.subarray(0, good.length - 200));
+    const cut = await until((x) => x.length === 0);
+    const logged = serverOutput.includes("cloud sessions: couldn't decode");
+    writeFileSync(cacheFile, good);
+    const back = await until((x) => x.length === 4);
+    writeFileSync(cacheFile, "not a cache, ".repeat(50));
+    const junk = await until((x) => x.length === 0);
+    check("507 a damaged cache shows no cloud cards and says so in the log, and the server goes on",
+      cut.length === 0 && logged && back.length === 4 && junk.length === 0 && snap.needs === 0 && (await fetch(`http://127.0.0.1:${PORT}/api/state`)).ok, [cut.length, logged, back.length, junk.length]);
+    rmSync(cdir, { recursive: true, force: true });
+  }
 } finally {
   server.kill();
   rmSync(dir, { recursive: true, force: true });
   rmSync(bad, { recursive: true, force: true });
   rmSync(fill, { recursive: true, force: true });
+  rmSync(web, { recursive: true, force: true });
 }
 
 // The schedule reader on its own, from a fixed Thursday noon.

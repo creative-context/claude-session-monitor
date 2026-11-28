@@ -9,7 +9,7 @@
 
 import { type FSWatcher, mkdirSync, statSync, watch } from "node:fs";
 import { join } from "node:path";
-import { DIR, LOG, PORT } from "./src/config.ts";
+import { CLAUDE_WEB, CLOUD, CLOUD_EVERY_MS, DIR, LOG, PORT } from "./src/config.ts";
 import { bumpView, onBump, sessions, version } from "./src/state.ts";
 import { hydrate, checkAppAsks } from "./src/session.ts";
 import { makePluginKey } from "./src/keys.ts";
@@ -23,6 +23,7 @@ import { loadHistory, PROBE_EVERY, probeUsage, readUsage, usageView } from "./sr
 import { SERVER, snapshot } from "./src/snapshot.ts";
 import { answerRoutes, checkAnswers } from "./src/answers.ts";
 import { checkPermits, permissionRoutes } from "./src/permissions.ts";
+import { checkCloud, findCloud, openArgs } from "./src/cloud.ts";
 import { createServer, parentGone as kitParentGone, safe } from "./src/server-kit.ts";
 
 // Next to this file, both in a checkout and in the app, where server.js is the bundle.
@@ -61,6 +62,15 @@ function routes(req: Request, url: URL): Response | Promise<Response> | undefine
   // preflight we never answer).
   const open = url.pathname.match(/^\/api\/open\/(.+)$/);
   if (open && req.method === "POST" && req.headers.get("x-csm") === "1") {
+    // A cloud session opens in the Claude app (src/cloud.ts), only one it lists now.
+    let wanted = open[1];
+    try { wanted = decodeURIComponent(wanted); } catch {}
+    if (wanted.startsWith("cloud:")) {
+      const c = findCloud(wanted);
+      if (!c) return new Response("Not found", { status: 404 });
+      Bun.spawn(openArgs(c.sid.slice("cloud:".length)));
+      return new Response(null, { status: 204 });
+    }
     // From this week's sessions, or from History.
     const live = sessions.get(open[1]);
     const row = live ? null : (db.query("SELECT sid, cwd, app_cwd FROM sessions WHERE sid = ?").get(open[1]) as any);
@@ -230,6 +240,13 @@ export function start() {
       safe("relinkRelays", relinkRelays)(); // which of them pass on another session's question
       safe("checkRelayed", checkRelayed)(); // and which of those were answered meanwhile
       safe("persist", persist)();
+      // Cloud sessions, only with the app's setting on: the cache's files looked at now and every
+      // CLOUD_EVERY_MS, read again only when one changed.
+      if (CLOUD) {
+        console.log(`${new Date().toISOString()} cloud sessions on, from ${CLAUDE_WEB}`);
+        safe("checkCloud", checkCloud)();
+        setInterval(safe("checkCloud", checkCloud), CLOUD_EVERY_MS);
+      }
       onBump((write) => {
         // A change to a session can settle a permission held from its card: the held request
         // ends in the same pass as the event, not on the next tick.

@@ -10,6 +10,7 @@ import { usageView } from "./usage.ts";
 import { canAnswer, sayable } from "./answers.ts";
 import { permitOf } from "./permissions.ts";
 import { TOP, workedMs } from "./worked.ts";
+import { type CloudSession, cloudSessions } from "./cloud.ts";
 
 // What the card shows. A finished turn splits into done, asks (it ended with a question
 // for you) and error. Most urgent first.
@@ -127,6 +128,7 @@ export function snapshot() {
         model: s.model,
         effort: s.effort,
         ultra: s.ultra || undefined,
+        fast: s.fast || undefined, // its last reply ran in fast mode
         // The model that advises it (src/advisor.ts).
         advisor: s.advisor?.model ? { model: s.advisor.model } : undefined,
         pinned: pins.has(s.sid) || undefined, // you pinned it (src/db.ts)
@@ -155,9 +157,36 @@ export function snapshot() {
     })()]; } catch (e) { brokenOnce(s.sid, "left out of the window", e); return []; } });
   // A scheduled task the app can't start needs you too, like a session that stopped on an error.
   const taskViews = taskList(now);
-  const attention = attentionOf(list, taskViews, now);
+  const all = withCloud(list, cloudSessions(now), now);
+  const attention = attentionOf(all, taskViews, now);
   // pins: every pinned session's ID, older ones too, for the Pinned filter's count and History's rows.
-  return { now, server: SERVER, needs: attention.length, attention, sessions: list, tasks: taskViews, usage: usageView(now), pins: [...pins] };
+  return { now, server: SERVER, needs: attention.length, attention, sessions: all, tasks: taskViews, usage: usageView(now), pins: [...pins] };
+}
+
+// A cloud session needs you while it waits for your answer in the Claude app, by the same rule as
+// a local question: one last updated more than a day ago still shows, but no longer counts (the
+// cache stands still while the Claude app is closed). Its times are updated_at, never time working.
+export const cloudNeedsYou = (c: CloudSession, now: number) => needsYou(c.status === "asks" ? "asks" : "done", c.last, now);
+
+// Cloud sessions (src/cloud.ts) among the local ones, in the same order: most urgent first,
+// working ones newest started first, the rest by last activity. The local ones keep their order.
+type Placed = { status: string; first: number; last: number };
+const before = (a: Placed, b: Placed) => {
+  const d = (ORDER[a.status as Shown] ?? 9) - (ORDER[b.status as Shown] ?? 9);
+  if (d) return d < 0;
+  return a.status === "working" ? a.first > b.first : a.last > b.last;
+};
+export function withCloud<T extends Placed>(list: T[], cloud: CloudSession[], now: number): (T | (CloudSession & { needsYou: boolean }))[] {
+  const out: (T | (CloudSession & { needsYou: boolean }))[] = [...list];
+  const views = cloud.map((c) => ({ ...c, needsYou: cloudNeedsYou(c, now) })).sort((a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0));
+  let from = 0;
+  for (const c of views) {
+    let i = from;
+    while (i < out.length && !before(c, out[i])) i++;
+    out.splice(i, 0, c);
+    from = i + 1;
+  }
+  return out;
 }
 
 // A session the server can't show or save, said once in the log, so one bad session
@@ -178,13 +207,14 @@ export const SERVER = { version: process.env.CSM_VERSION || "dev", pid: process.
 // sessions waiting on you or asking, then tasks that can't run, then turns that ended on
 // an error. The count on the header, the Dock and the menu bar is its length.
 export type Attention = { kind: "session" | "error" | "blocked"; id: string; title: string; words: string; sid?: string; run?: string; error?: boolean };
-type SessionLike = { sid: string; title: string; status: Shown; needsYou: boolean; wait?: string; ask?: string; error?: string; reply?: { state: string }; permit?: { state: string } };
+type SessionLike = { sid: string; kind?: string; title: string; status: Shown | "asks"; needsYou: boolean; wait?: string; ask?: string; error?: string; reply?: { state: string }; permit?: { state: string } };
 type TaskLike = { id: string; name: string; needsYou: boolean; blocked: Blocked | null };
 const WORDS_MAX = 300;
 export function attentionOf(list: SessionLike[], taskViews: TaskLike[], now: number): Attention[] {
   const one = (s: SessionLike): Attention => {
     const error = s.status === "error";
-    const words = s.status === "waiting" ? (s.permit?.state === "failed" ? "Couldn't send your answer" : s.wait || "Waiting for your answer")
+    const words = s.kind === "cloud" ? "Answer in the Claude app"
+      : s.status === "waiting" ? (s.permit?.state === "failed" ? "Couldn't send your answer" : s.wait || "Waiting for your answer")
       : error ? s.error || "The turn ended with an error"
       : s.reply?.state === "failed" ? "Couldn't send your answer"
       : s.ask || "It asked you something";

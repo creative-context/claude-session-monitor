@@ -18,3 +18,8 @@ export const MAX_SESSIONS = 2000; // hard cap so memory stays flat
 export const AGENT_QUIET_MS = 15 * 60 * 1000; // a subagent with no sign of life this long is not shown
 export const COMMAND_MAX_MS = 2 * 60 * 60 * 1000; // a background command counts this long at most: past it, it's a server or lost
 export const RUN_DIR_MS = 6 * 60 * 60 * 1000; // workflow folders older than this are not scanned
+// Cloud sessions, read from the Claude app's web cache (src/cloud.ts): only with CSM_CLOUD=1,
+// which the app sets from its setting (off by default). Tests and the demo point the folder elsewhere.
+export const CLOUD = process.env.CSM_CLOUD === "1";
+export const CLAUDE_WEB = process.env.CSM_CLAUDE_WEB || join(homedir(), "Library/Application Support/Claude/IndexedDB/https_claude.ai_0.indexeddb.blob");
+export const CLOUD_EVERY_MS = Number(process.env.CSM_CLOUD_EVERY_MS) || 10_000; // look at the cache's files at most this often
