@@ -34,6 +34,13 @@ export function sessionNeedsYou(s: Session, shown: Shown, now: number) {
   return needsYou(shown, s.last, now);
 }
 
+// For Insights (src/stats.ts): whether the session needs you now by that rule, and whether a
+// question or an error stopped needing you only because a day went by.
+export function needsNow(s: Session, now: number) {
+  const shown = shownStatus(s, activeAgents(s));
+  return { needs: !s.archived && sessionNeedsYou(s, shown, now), stale: (shown === "asks" || shown === "error") && now - s.last >= DAY_MS };
+}
+
 // A session whose own turn ended but still has subagents or a workflow running is
 // busy: the card says so instead of "Done". A question or an error still wins.
 // A session asks you itself: waiting on you, or a closing that asks.

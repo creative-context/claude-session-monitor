@@ -43,6 +43,12 @@ const nextMidnight = (t: number) => {
 let loader: ((sid: string) => Worked | undefined) | undefined;
 export const setWorkedLoader = (fn: typeof loader) => { loader = fn; };
 
+// Each new piece of working time, as it's added, for Insights' hourly totals (src/stats.ts).
+// Only live counting hands it over: the fill from the log below doesn't.
+let sink: ((s: Session, a: number, b: number) => void) | undefined;
+let started: ((s: Session) => void) | undefined; // and each turn that starts past what was counted
+export const setWorkingSink = (fn: typeof sink, onStart?: typeof started) => { sink = fn; started = onStart; };
+
 export function workedOf(s: Session): Worked {
   if (!s.worked) s.worked = loader?.(s.sid) ?? { to: 0, d: {} };
   return s.worked;
@@ -64,10 +70,12 @@ export function parseWorked(v: unknown): Worked | undefined {
 export const storedWorked = (w: Worked | undefined) =>
   w && (Object.keys(w.d).length || w.from != null || w.to > 0) ? JSON.stringify(w) : null;
 
-// Adds [from, end) to its days, only the part after what was already counted.
-export function addWorked(w: Worked, from: number, end: number) {
+// Adds [from, end) to its days, only the part after what was already counted. piece: told
+// exactly what was added.
+export function addWorked(w: Worked, from: number, end: number, piece?: (a: number, b: number) => void) {
   let a = Math.max(from, w.to);
   if (!(end > a)) return;
+  piece?.(a, end);
   while (a < end) {
     const b = Math.min(end, nextMidnight(a));
     const k = dayKey(a);
@@ -86,9 +94,10 @@ export function noteStatus(s: Session, was: Session["status"], next: Session["st
   if (next === "working") {
     const w = workedOf(s);
     w.from = t;
+    if (t > w.to) started?.(s); // a turn read again from the log starts no earlier than what was counted
   } else if (was === "working") {
     const w = workedOf(s);
-    if (w.from != null) addWorked(w, w.from, end);
+    if (w.from != null) addWorked(w, w.from, end, sink && ((a, b) => sink!(s, a, b)));
     w.from = undefined;
     w.to = Math.max(w.to, end); // closed up to here, even when nothing was left to count
   }

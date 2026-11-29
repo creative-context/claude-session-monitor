@@ -9,6 +9,7 @@ import { readRange } from "./log.ts";
 import { APP_SUMMARY_WAIT_MS, applyAppAsk, hasAppFile, relativesOf } from "./desktop.ts";
 import { activeAgents, scanCommands } from "./agents.ts";
 import { pendingReminders } from "./tasks.ts";
+import { noteTurn } from "./stats.ts";
 
 export function isClaudeProcess(pid: number): boolean {
   const r = Bun.spawnSync(["ps", "-o", "comm=", "-p", String(pid)]);
@@ -62,7 +63,8 @@ export function checkProcesses() {
 // ended: Claude Code wrote that the turn's Stop hooks ran after its last reply.
 // model: the model of that last reply, for a session in a terminal (the app's file says it otherwise).
 // fast: whether that reply ran in fast mode, when it says.
-export type LastTurn = { kind: "interrupted" | "error" | "text" | "none"; text?: string; ended?: boolean; model?: string; fast?: boolean };
+// code: an API error's own name (such as rate_limit or overloaded_error), for Insights.
+export type LastTurn = { kind: "interrupted" | "error" | "text" | "none"; text?: string; ended?: boolean; model?: string; fast?: boolean; code?: string };
 
 export const textOf = (row: any): string => {
   const c = row.message?.content;
@@ -93,7 +95,7 @@ export function readLastTurn(tp: string): LastTurn {
     }
     if (row.type !== "assistant") continue;
     const text = textOf(row).trim();
-    if (row.isApiErrorMessage) return { kind: "error", text: text || row.error || "API error" };
+    if (row.isApiErrorMessage) return { kind: "error", text: text || row.error || "API error", code: typeof row.error === "string" ? row.error.slice(0, 40) : undefined };
     const model = modelOf(row);
     const fast = fastOf(row);
     return text ? { kind: "text", text, ended, model, fast } : { kind: "none", ended, model, fast };
@@ -199,6 +201,8 @@ export function classifyTurn(s: Session) {
   } else {
     s.outcome = "done";
   }
+  // Once per turn, for Insights: how it ended (stopped: the transcript says you stopped it).
+  noteTurn(s, last.kind === "interrupted" ? "stopped" : s.outcome, s.since, `${last.code ?? ""} ${s.errorText ?? ""}`);
   bump(s);
   applyAppAsk(s); // the app's summary may already be in
 }
@@ -239,6 +243,7 @@ export function checkQuietTurns() {
       s.outcome = "error";
       s.errorText = last.text?.slice(0, 160);
     }
+    noteTurn(s, last.kind === "interrupted" ? "stopped" : "error", s.since, `${last.code ?? ""} ${s.errorText ?? ""}`);
     bump(s);
   }
 }

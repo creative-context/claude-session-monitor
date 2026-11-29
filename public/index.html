@@ -9,7 +9,9 @@
 <link rel="stylesheet" href="design-base.css">
 <link rel="stylesheet" href="design-components.css">
 <link rel="stylesheet" href="design-dataviz.css">
+<link rel="stylesheet" href="insights.css">
 <script src="design-icons.js"></script>
+<script src="insights.js" defer></script>
 <style>
   /* The family's design system draws the tokens, the base and the shared components
      (design-*.css, vendored from mac-app-design; never edit them here). What follows is
@@ -66,7 +68,7 @@
   header .search { flex: 0 1 240px; min-width: 120px; margin: 0 6px 0 8px; }
   header .search input { height: 26px; }
   header .search svg.i { top: 6px; }
-  @container (max-width: 940px) { header .seg button > span { display: none; } }
+  @container (max-width: 1100px) { header .seg button > span { display: none; } } /* four views need the room */
 
   /* ---------- groups ---------- */
   .group + .group { margin-top: 20px; }
@@ -653,6 +655,7 @@
   @media (max-width: 639px) {
     /* In a browser, the page's own view switch keeps its icons and drops its words (they stay as tips). */
     .seg button > span { display: none; }
+    header .seg button { padding: 0 6px; } /* four icons: a little narrower, so the counts keep their room */
     .group.active { display: flex; flex-direction: column; }
     .group.active > .wstrip { order: -1; } /* above Active: the usage isn't one of its sessions */
     .meter { display: none; }
@@ -750,7 +753,7 @@
     /* Two filters and the view tabs: each a little narrower, so the counts keep their room. */
     header .pinf { padding: 0 3px; }
     header .pinf + .pinf { margin-left: 0; }
-    header .seg button { padding: 0 6px; }
+    header .seg button { padding: 0 3px; } /* four views */
     header .spacer { display: none; } /* no room to spare in a strip, and its gap is the counts' */
     header .pinf .n { display: none; }
   }
@@ -772,6 +775,7 @@
       <button type="button" role="tab" data-view="week" aria-selected="true"></button>
       <button type="button" role="tab" data-view="history" aria-selected="false"></button>
       <button type="button" role="tab" data-view="scheduled" aria-selected="false"></button>
+      <button type="button" role="tab" data-view="insights" aria-selected="false"></button>
     </div>
     <label class="search"><span class="sr"></span><input id="q" type="search" placeholder="Search all sessions" aria-label="Search all sessions"></label>
     <span id="usage" class="usage" hidden></span>
@@ -785,6 +789,7 @@
     <section id="week" class="view" aria-label="Last 7 days"></section>
     <section id="history" class="view" aria-label="All sessions" hidden></section>
     <section id="scheduled" class="view" aria-label="Scheduled tasks" hidden></section>
+    <section id="insights" class="view" aria-label="Insights" hidden></section>
     <i class="scroll-fade down" aria-hidden="true"></i>
   </div>
   <div id="announce" class="sr" aria-live="polite"></div>
@@ -859,6 +864,7 @@
   const $week = document.getElementById("week");
   const $history = document.getElementById("history");
   const $scheduled = document.getElementById("scheduled");
+  const $insights = document.getElementById("insights"); // drawn by insights.js
   const $counts = document.getElementById("counts");
   const $link = document.getElementById("link");
   const $sound = document.getElementById("sound");
@@ -911,6 +917,8 @@
   document.querySelector('[data-view="history"]').innerHTML = `${ICON.history}<span>All Sessions</span>`;
   document.querySelector('[data-view="scheduled"]').title = "Scheduled";
   document.querySelector('[data-view="scheduled"]').innerHTML = `${ICON.calendarClock}<span>Scheduled</span>`;
+  document.querySelector('[data-view="insights"]').title = "Insights";
+  document.querySelector('[data-view="insights"]').innerHTML = `${ICON.chart}<span>Insights</span>`;
   document.querySelector(".search .sr").outerHTML = ICON.search;
 
   let state = { now: Date.now(), needs: 0, sessions: [], tasks: [] };
@@ -2688,18 +2696,20 @@
   // ---------------------------------------------------------------- views
 
   function setView(v, fromApp) {
-    if (v !== "week" && v !== "history" && v !== "scheduled") return;
+    if (v !== "week" && v !== "history" && v !== "scheduled" && v !== "insights") return;
     view = v;
     // Another view closes the composer, like any popover: hidden, it would still hold the keys.
     if (v !== "week" && dict) endDict(false);
     $week.hidden = v !== "week";
     $history.hidden = v !== "history";
     $scheduled.hidden = v !== "scheduled";
+    $insights.hidden = v !== "insights";
     document.querySelectorAll(".seg [data-view]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === v)));
     scrollCause("view");
     $content.scrollTop = 0;
     if (v === "history") { renderHistory(); loadHistory(true); }
     if (v === "scheduled") renderScheduled();
+    if (v === "insights") window.CsmInsights?.open(); else window.CsmInsights?.close(); // before insights.js loads, it opens itself
     renderUsage(); // the header carries the usage when the Active tile is out of view
     endFamily(); // the card that lit the spotlight may be out of view now
     placeDict(); // the composer shows only with its card

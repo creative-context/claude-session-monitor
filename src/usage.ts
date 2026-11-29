@@ -55,12 +55,13 @@ export function readUsage() {
   bump();
 }
 
-// The week's readings, so the page can draw how the week went: when, the share used and
-// the reset, one line each time the share changes. Only those numbers; a little more than
-// a week of them is kept.
+// The week's readings, so the page can draw how the week went (and Insights the three weeks
+// before it): when, the share used and the reset, one line each time the share changes. Only
+// those numbers; five weeks of them are kept.
 const HISTORY = join(DIR, "usage-history.jsonl");
 export type Reading = { at: number; pct: number; resets: number };
 let readings: Reading[] = [];
+const KEEP_WEEKS = 5;
 export const sameWeek = (a: number, b: number) => Math.abs(a - b) < 60 * 60_000; // a reset time can drift by seconds
 export function loadHistory() {
   let lines: string[];
@@ -69,7 +70,7 @@ export function loadHistory() {
   } catch {
     return;
   }
-  const keep = Date.now() - WEEK_MS - DAY_MS;
+  const keep = Date.now() - KEEP_WEEKS * WEEK_MS;
   readings = lines.flatMap((l) => {
     try {
       const r = JSON.parse(l);
@@ -207,4 +208,22 @@ export function usageView(now: number) {
   const week = live7 && { ...live7, samples };
   const five = live(usage.five);
   return week || five ? { at: usage.at, week, five } : null;
+}
+
+// Up to 3 weeks before the one that resets at `current` (or before now, when it isn't known),
+// newest first: the share used at the start of each of its days from its reset, and at its end
+// (8 values). A share is the highest reading of that week up to that moment.
+export function planWeeks(current: number | null, now: number): number[][] {
+  const weeks = new Map<number, Reading[]>();
+  for (const r of readings) {
+    const key = [...weeks.keys()].find((k) => sameWeek(k, r.resets)) ?? r.resets;
+    if (!weeks.has(key)) weeks.set(key, []);
+    weeks.get(key)!.push(r);
+  }
+  return [...weeks].filter(([resets]) => (current != null ? !sameWeek(resets, current) && resets < current : resets <= now))
+    .sort((a, b) => b[0] - a[0]).slice(0, 3)
+    .map(([resets, list]) => Array.from({ length: 8 }, (_, i) => {
+      const at = resets - WEEK_MS + i * DAY_MS;
+      return list.reduce((n, r) => (r.at <= at || i === 7 ? Math.max(n, r.pct) : n), 0);
+    }));
 }

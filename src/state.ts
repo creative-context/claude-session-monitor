@@ -91,6 +91,7 @@ export type Session = {
   advisor?: { model: string };
   advisorRead?: number; // how far its transcript was read for it; none while its first scan is under way
   worked?: import("./worked.ts").Worked; // its time working, per day (src/worked.ts)
+  stats?: { tt: number; w?: boolean; k?: "done" | "asks" | "error" | "stopped" }; // the end of its last turn counted for Insights, whether it worked since, and how it was counted (src/stats.ts)
 };
 
 // An answer button the session offered with its question: its words, and the Claude app's

@@ -814,7 +814,8 @@ const start = (d = dir, extra: Record<string, string> = {}) => {
     env: {
       ...process.env, CSM_PORT: String(PORT), CSM_DIR: d,
       // Cloud sessions off unless a test turns them on, and never the real cache.
-      CSM_CLOUD: "", CSM_CLAUDE_WEB: web, ...extra, CSM_ANSWER_GIVE_UP_MS: "3000", CSM_ANSWER_ARRIVE_MS: "15000",
+      // Tokens for Insights off unless a test turns them on, and then only from a made-up projects folder.
+      CSM_CLOUD: "", CSM_CLAUDE_WEB: web, CSM_TOKENS: "", ...extra, CSM_ANSWER_GIVE_UP_MS: "3000", CSM_ANSWER_ARRIVE_MS: "15000",
       // A permission's timers, shortened: held 1.5 s a round, its mod gone after 3 s of silence, dropped
       // when its session shows no wait in 3 s, a decision no mod picked up fails after 2 s, and
       // one handed over whose session still waits fails after 3 s.
@@ -1583,6 +1584,14 @@ try {
     check("history: odd limit and offset still answer", r.status === 200 && Array.isArray((await r.json()).sessions), r.status);
   }
 
+  // Insights on the main server: turns stopped with Esc and ended on an API error (no Stop, no time
+  // working after the prompt) count, a rate limit as a limit, and answers and permissions from cards.
+  {
+    const r: any = await (await fetch(`http://127.0.0.1:${PORT}/api/insights?range=day`)).json();
+    check("insights: a stopped turn, an API error and a limit count, and acts from the card", r.turns.stopped >= 1 && r.turns.error >= 2 && r.turns.apiLimit >= 1 &&
+      r.turns.fromCard >= 1 && r.figures.needs >= 1, r.turns);
+  }
+
   // A restart loses nothing: the week comes back from the database.
   const keyBefore = await readPluginKey(dir);
   server.kill();
@@ -1780,6 +1789,115 @@ try {
     await Bun.sleep(3000);
     f = await state();
     check("fill: a restart doesn't add it again", find(f, 401)?.worked === H + 40 * M && find(f, 402)?.worked === H, [find(f, 401)?.worked, find(f, 402)?.worked]);
+  }
+
+  // 520–529. Insights on a server of its own: working time, turns and needs-you times from the
+  // hook's lines, tokens from made-up transcripts with Count tokens on, read again after a restart
+  // with the whole log, and nothing read with the setting off.
+  {
+    server.kill();
+    await server.exited;
+    const idir = mkdtempSync(join(tmpdir(), "csm-test-insights-"));
+    const ilog = join(idir, "events.jsonl");
+    writeFileSync(ilog, "");
+    const H = 3_600_000, M = 60_000, T = Date.now();
+    const proj = join(idir, "no-projects", "-made-up-orchard"); // start() points CSM_PROJECTS here
+    mkdirSync(join(proj, id(520), "subagents", "workflows", "wf_520"), { recursive: true });
+    const usage = (o: number, i = 0, w = 0, r = 0) => ({ output_tokens: o, input_tokens: i, cache_creation_input_tokens: w, cache_read_input_tokens: r });
+    const row = (mid: string, sid: string, t: number, u: object, model = "claude-opus-5-5") =>
+      ({ type: "assistant", sessionId: sid, timestamp: new Date(t).toISOString(), message: { id: mid, model, usage: u, content: [{ type: "text", text: "Made-up reply." }] } });
+    const jsonl = (rows: object[]) => rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+    // 520: a reply over two rows, and one with an advisor's part; its subagent and a workflow agent.
+    writeFileSync(join(proj, `${id(520)}.jsonl`), jsonl([
+      { type: "user", message: { content: "Plan the orchard rows" } },
+      row("msg_i1", id(520), T - 3 * H, usage(100, 10, 1000, 5000)), row("msg_i1", id(520), T - 3 * H, usage(100, 10, 1000, 5000)),
+      row("msg_i2", id(520), T - 2 * H, { ...usage(47, 3, 0, 900), iterations: [{ type: "message", ...usage(40, 2, 0, 800) }, { type: "advisor_message", model: "claude-fable-5-2", ...usage(7, 1, 0, 100) }] }),
+    ]));
+    writeFileSync(join(proj, id(520), "subagents", "agent-i3.jsonl"), jsonl([row("msg_i3", id(520), T - 2 * H, usage(30, 1, 0, 0), "claude-sonnet-5-5")]));
+    writeFileSync(join(proj, id(520), "subagents", "workflows", "wf_520", "agent-i4.jsonl"), jsonl([row("msg_i4", id(520), T - H, usage(20, 1, 0, 0), "claude-sonnet-5-5")]));
+    // 521: a session resumed from 520, whose file starts with 520's rows copied, then its own reply.
+    const tp521 = join(proj, `${id(521)}.jsonl`);
+    writeFileSync(tp521, jsonl([row("msg_i1", id(520), T - 3 * H, usage(100, 10, 1000, 5000)), row("msg_i5", id(521), T - 30 * M, usage(5, 1, 0, 0))]));
+    const outAll = 100 + 40 + 7 + 30 + 20 + 5;
+    const iev = (sid: string, e: object) => appendFileSync(ilog, JSON.stringify({ sid, cwd: "/tmp/orchard", ...e }) + "\n");
+    // 522: a turn of exactly an hour, across an hour's start. 523: a question 10 minutes ago.
+    iev(id(522), { ev: "UserPromptSubmit", prompt: "Prune the rows", t: T - 90 * M });
+    iev(id(522), { ev: "Stop", t: T - 30 * M });
+    iev(id(523), { ev: "UserPromptSubmit", prompt: "Pick the apple variety", t: T - 15 * M, cwd: "/tmp/cider" });
+    iev(id(523), { ev: "PreToolUse", tool: "mcp__ccd_turn__wrap_up", x: { recap: "Two varieties fit.", ask: "Which one should I order?" }, t: T - 10 * M - 1, cwd: "/tmp/cider" });
+    iev(id(523), { ev: "Stop", t: T - 10 * M, cwd: "/tmp/cider" });
+    server = start(idir, { CSM_TOKENS: "1" });
+    await state();
+    const ins = async (range = "day") => (await fetch(`http://127.0.0.1:${PORT}/api/insights?range=${range}`)).json() as Promise<any>;
+    let r: any = null;
+    for (let i = 0; i < 40; i++) { r = await ins(); if (r.figures.out === outAll && !r.tokens.filling && r.figures.needs === 1) break; await Bun.sleep(250); }
+    check("520 tokens: each reply once (over rows, across files), the advisor's part under its model, subagents and workflow agents read",
+      r.figures.out === outAll && r.figures.inp === 10 + 2 + 1 + 1 + 1 + 1 && r.figures.cacheWrite === 1000 && r.figures.cacheRead === 5000 + 800 + 100 &&
+      r.models.find((m: any) => m.model === "claude-fable-5-2")?.tok[0] === 7 && r.models.find((m: any) => m.model === "claude-sonnet-5-5")?.tok[0] === 50, r.figures);
+    check("521 a resumed session's copied rows count once, for the session they came from",
+      r.top[0]?.sid === id(520) && r.top.find((x: any) => x.sid === id(521))?.tokens === 6 && r.tokens.on === true && r.tokens.since > 0 && r.tokens.filling === false, r.top);
+    check("520 the fill says when it starts and ends", serverOutput.includes("count tokens on") && /tokens: read \d+ transcripts on disk, \d+ replies/.test(serverOutput), serverOutput.split("\n").filter((l) => l.includes("tokens")));
+    check("522 a turn of an hour across an hour's start: an hour working, by its project; 523's five minutes beside it", r.figures.workMs === H + 5 * M &&
+      JSON.stringify(r.projects) === JSON.stringify([{ name: "orchard", workMs: H }, { name: "cider", workMs: 5 * M }]) && r.turns.done === 1 && r.turns.asks === 1 &&
+      r.effort.none === H + 5 * M && r.heat.flat().filter((x: number) => x > 0).length >= 2, [r.figures.workMs, r.projects, r.turns]);
+    // 523 is answered with a prompt 4 minutes ago: its wait is 6 minutes.
+    iev(id(523), { ev: "UserPromptSubmit", prompt: "The crisp one", t: T - 4 * M });
+    for (let i = 0; i < 30; i++) { r = await ins(); if (r.figures.waitMs === 6 * M) break; await Bun.sleep(200); }
+    check("523 a question's wait ends at your prompt, in the prompt's own time", r.figures.needs === 1 && r.figures.waitMs === 6 * M && r.figures.longestWaitMs === 6 * M, r.figures);
+    // A live reply: 521's file grows while the server runs.
+    appendFileSync(tp521, jsonl([row("msg_i6", id(521), Date.now(), usage(11, 0, 0, 0))]));
+    iev(id(521), { ev: "UserPromptSubmit", prompt: "One more row", t: Date.now() - 1000, tp: tp521 });
+    for (let i = 0; i < 30; i++) { r = await ins(); if (r.figures.out === outAll + 11) break; await Bun.sleep(250); }
+    check("521 a live session's new reply is read as its file grows", r.figures.out === outAll + 11, r.figures.out);
+    // Their turns end, so the numbers below stand still.
+    iev(id(523), { ev: "Stop", t: T - 2 * M, cwd: "/tmp/cider" });
+    iev(id(521), { ev: "Stop", t: Date.now() });
+    for (let i = 0; i < 20; i++) { r = await ins(); if (r.turns.done === 3) break; await Bun.sleep(200); }
+    for (const range of ["day", "week", "month"]) {
+      const x = await ins(range);
+      const n = range === "day" ? 8 : range === "week" ? 7 : 30;
+      check(`529 the ${range}'s reply: the contract's shape, and its last block is the figures`,
+        x.range === range && x.to === x.now && x.now - x.from === { day: 1, week: 7, month: 30 }[range]! * 24 * H && x.blocks.starts.length === 8 && x.blocks.starts[7] === x.from &&
+        x.blocks.workMs[7] === x.figures.workMs && x.blocks.needs[7] === x.figures.needs && x.blocks.waitMs[7] === x.figures.waitMs && x.blocks.out[7] === x.figures.out &&
+        x.time.length === n && x.time.reduce((a: number, b: any) => a + b.needs, 0) === x.figures.needs &&
+        x.heat.length === 7 && x.heat.every((h: number[]) => h.length === 24) && x.heat.flat().reduce((a: number, b: number) => a + b, 0) === x.figures.workMs &&
+        x.conc.length === 24 && Array.isArray(x.models) && Array.isArray(x.projects) && Array.isArray(x.top) && Array.isArray(x.tasks) &&
+        ["low", "medium", "high", "xhigh", "max", "none"].every((k) => typeof x.effort[k] === "number") && typeof x.settings.fastMs === "number" &&
+        Array.isArray(x.plan.weeks) && Array.isArray(x.plan.samples) && typeof x.since === "number", { range, blocks: x.blocks, figures: x.figures });
+    }
+    check("529 an unknown range is refused", (await fetch(`http://127.0.0.1:${PORT}/api/insights?range=year`)).status === 400 &&
+      (await fetch(`http://127.0.0.1:${PORT}/api/insights?range=toString`)).status === 400);
+    const before = await ins();
+    // The whole log read again over sessions.db, and every file looked at again: nothing counts twice.
+    server.kill();
+    await server.exited;
+    rmSync(join(idir, "events.pos.json"), { force: true });
+    serverOutput = "";
+    server = start(idir, { CSM_TOKENS: "1" });
+    await state();
+    for (let i = 0; i < 30; i++) { r = await ins(); if (/tokens: read/.test(serverOutput)) break; await Bun.sleep(250); }
+    await Bun.sleep(500);
+    r = await ins();
+    const same = (k: string) => r.figures[k] === before.figures[k];
+    check("524 after a restart that reads the whole log and every file again, the same numbers",
+      ["workMs", "needs", "waitMs", "out", "inp", "cacheWrite", "cacheRead"].every(same) && r.turns.done === before.turns.done && r.turns.asks === before.turns.asks,
+      [r.figures, before.figures, r.turns, before.turns]);
+    // Count tokens off: no token numbers, and the transcripts aren't read (a new reply stays unread).
+    server.kill();
+    await server.exited;
+    appendFileSync(tp521, jsonl([row("msg_i7", id(521), Date.now(), usage(13, 0, 0, 0))]));
+    const offBefore = (() => { const d = new Database(join(idir, "sessions.db"), { readonly: true }); try { return d.query("SELECT path, off FROM tfiles ORDER BY path").all(); } finally { d.close(); } })();
+    serverOutput = "";
+    server = start(idir);
+    await state();
+    await Bun.sleep(3500);
+    r = await ins();
+    const offAfter = (() => { const d = new Database(join(idir, "sessions.db"), { readonly: true }); try { return d.query("SELECT path, off FROM tfiles ORDER BY path").all(); } finally { d.close(); } })();
+    check("525 with Count tokens off, no tokens and nothing read", r.tokens.on === false && r.tokens.since === 0 && r.figures.out === 0 && r.figures.cacheRead === 0 &&
+      r.top.length === 0 && r.models.every((m: any) => m.tok.every((n: number) => n === 0)) && r.time.every((x: any) => Object.keys(x.tok).length === 0) &&
+      JSON.stringify(offAfter) === JSON.stringify(offBefore) && !serverOutput.includes("tokens"), [r.tokens, r.figures.out, offBefore.length]);
+    check("525 and the rest still counts", r.figures.workMs === before.figures.workMs && r.figures.needs === before.figures.needs, r.figures);
+    rmSync(idir, { recursive: true, force: true });
   }
 
   // 501–507. Cloud sessions on, on a server of its own, with the made-up cache, looked at every 300 ms.

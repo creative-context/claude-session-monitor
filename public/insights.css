@@ -1,0 +1,177 @@
+/* Insights: the page's fourth view (public/insights.js draws it from /api/insights). Its styles
+   are scoped to #insights, and its ids and animation names start with in-, so nothing reaches
+   the other views. Panels as the app's cards: 8 px corners, 12 px padding, 8 px gaps; the
+   app's text tokens; amber for what needed you; hover in the accent; the current period white. */
+#insights {
+  /* Models by family name: violet, magenta, blue, aqua (blue is working and green done in the app); any other gray. */
+  --m-opus: #9085e9; --m-sonnet: #d55181; --m-haiku: #3987e5; --m-fable: #199e70; --m-other: #8a8a8a;
+  --gap: 8px;
+  color: var(--color-text-primary);
+}
+#insights > .group-head { margin: 0 0 14px; }
+#insights > .group-head svg.i:first-child { flex: none; }
+#insights .in-main { display: grid; gap: 14px; padding: 0 0 28px; min-width: 0; }
+#insights .g12 { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); }
+#insights .s5 { grid-column: span 5; }
+#insights .s6 { grid-column: span 6; }
+#insights .s7 { grid-column: span 7; }
+#insights .s12 { grid-column: span 12; }
+@media (max-width: 980px) { #insights .g12 > .box { grid-column: span 12; } }
+
+/* ---------- figures ---------- */
+#insights .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px 28px; padding: 6px 0 2px; }
+#insights .tile { padding: 2px 0 4px; min-width: 0; }
+#insights .tile .l { font-size: var(--csm-text-meta); color: var(--color-text-secondary); }
+#insights .tile .fr { display: flex; align-items: baseline; gap: 6px; margin: 4px 0 2px; }
+#insights .tile .figure { font-size: 26px; line-height: 30px; margin-left: -0.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#insights .tile .figure small { font-size: 15px; margin-left: 1px; }
+#insights .tile .s { font-size: var(--csm-text-meta); color: var(--color-text-secondary); }
+#insights .tile .s b { color: var(--color-text-primary); font-weight: 500; }
+/* The change: no container, colored, on the figure's baseline. */
+#insights .tile .d { display: inline-flex; align-items: baseline; gap: 2px; color: var(--color-text-secondary); font-size: var(--csm-text-body);
+  font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
+#insights .tile .d:empty { display: none; }
+#insights .tile .d svg.i { width: 12px; height: 12px; stroke-width: 2.25; align-self: center; }
+#insights .tile .d.up svg.i { transform: rotate(180deg); }
+#insights .tile .d.good { color: var(--color-text-green); }
+#insights .tile .d.bad { color: var(--color-text-red); }
+#insights .tiles .basis { grid-column: 1 / -1; margin: -6px 0 0; font-size: var(--csm-text-meta); color: var(--color-text-secondary); }
+#insights .tiles .basis:empty { display: none; }
+
+/* ---------- panels ---------- */
+#insights .box { display: flex; flex-direction: column; border-radius: var(--radius-container); background: var(--color-background-card); padding: 12px; min-width: 0; }
+#insights .box h3 { margin: 0 0 2px; font-size: var(--csm-text-body); line-height: var(--csm-lh-body); font-weight: 600; }
+#insights .box .sub { margin: 0 0 12px; font-size: var(--csm-text-meta); color: var(--color-text-secondary); }
+#insights .box .sub:empty { display: none; }
+#insights .box .sub.none { margin: 6px 0 2px; font-size: var(--csm-text-body); }
+#insights .minis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 24px; }
+#insights .in-mini { min-width: 0; }
+#insights .in-mini h4 { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 4px; font-size: var(--csm-text-meta); font-weight: 500; color: var(--color-text-secondary); }
+#insights .in-mini h4 b { color: var(--color-text-primary); font-weight: 500; font-variant-numeric: tabular-nums; }
+#insights svg { display: block; max-width: 100%; }
+#insights svg text { font: 500 10px var(--font-family-body); fill: var(--color-text-secondary); }
+#insights svg text.now { fill: var(--color-text-primary); font-weight: 700; }
+#insights svg .in-grid { stroke: var(--viz-track-strong); stroke-width: 1; }
+#insights svg .in-bar { fill: var(--viz-fill); fill-opacity: .45; }
+#insights svg .in-bar.now { fill: var(--color-text-primary); fill-opacity: 1; }
+#insights svg g.in-bar { fill-opacity: 1; }
+#insights svg .nobar { stroke: var(--viz-track-strong); stroke-width: 1.5; stroke-dasharray: 2 2; }
+#insights svg .peak { fill: var(--color-text-primary); stroke: var(--color-background-card); stroke-width: 2; }
+#insights svg .hd { fill: var(--color-text-accent); stroke: var(--color-background-card); stroke-width: 2; }
+#insights svg .hd.past { fill: var(--viz-fill); fill-opacity: .7; stroke: none; }
+#insights svg path.this { stroke: var(--color-text-primary); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#insights svg path.past { stroke: var(--viz-fill); stroke-opacity: .35; stroke-width: 2; stroke-linejoin: round; }
+#insights svg path.pace { stroke: var(--viz-fill); stroke-opacity: .7; stroke-width: 1.5; stroke-dasharray: 3 3; }
+#insights .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 8px; font-size: var(--csm-text-meta); color: var(--color-text-secondary); }
+#insights .legend:empty { display: none; }
+#insights .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+#insights .legend i.this { background: var(--color-text-primary); }
+#insights .legend i.past { background: var(--viz-fill); opacity: .45; }
+#insights .legend i.dash { width: 14px; height: 0; border-radius: 0; background: none; border-top: 1.5px dashed var(--viz-fill); vertical-align: 3px; }
+#insights .list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
+#insights .li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: 28px; min-width: 0; font-size: var(--csm-text-body); }
+#insights .li.task { grid-template-columns: minmax(0, 1fr) auto 130px 70px; }
+#insights .li .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#insights .li .v { color: var(--color-text-primary); font-variant-numeric: tabular-nums; font-weight: 500; text-align: right; }
+#insights .m { color: var(--color-text-secondary); font-size: var(--csm-text-meta); font-weight: 400; }
+#insights .hb { display: grid; grid-template-columns: 130px minmax(0, 1fr) 70px; align-items: center; gap: 10px; height: 24px; font-size: var(--csm-text-body); }
+#insights .hb .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); }
+#insights .hb .t { height: 8px; border-radius: 2px; background: var(--viz-track); overflow: hidden; }
+#insights .hb .t b { display: block; height: 100%; border-radius: 2px; background: var(--viz-fill); }
+#insights .hb .v { text-align: right; font-variant-numeric: tabular-nums; }
+#insights .stack { display: flex; gap: 2px; height: 10px; margin: 6px 0 12px; }
+#insights .stack > span { border-radius: 2px; min-width: 0; }
+#insights .kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; font-size: var(--csm-text-body); }
+#insights .kv.more { margin-top: 14px; }
+#insights .kv .k { color: var(--color-text-secondary); display: flex; align-items: center; gap: 7px; min-width: 0; }
+#insights .kv .v { text-align: right; font-variant-numeric: tabular-nums; }
+#insights .sw { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+#insights .ic svg.i { width: 13px; height: 13px; flex: none; }
+#insights .ok { color: var(--color-text-green); }
+#insights .warn { color: var(--color-needs); }
+#insights .bad { color: var(--color-text-red); }
+#insights .heat { display: grid; grid-template-columns: 28px repeat(24, minmax(0, 1fr)); gap: 2px; font-size: 10px; color: var(--color-text-secondary); }
+#insights .heat .hh { text-align: center; white-space: nowrap; }
+#insights .heat .dd { align-self: center; }
+#insights .heat i { height: 16px; border-radius: 2px; background: var(--viz-track); }
+#insights .runs { display: flex; gap: 3px; }
+#insights .runs i { width: 8px; height: 8px; border-radius: 2px; background: var(--viz-done); }
+#insights .runs i.miss { background: var(--color-error); }
+#insights .scale { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 8px; font-size: var(--csm-text-meta); color: var(--color-text-secondary); }
+#insights .scale i { width: 12px; height: 10px; border-radius: 2px; }
+#insights .scale span { margin: 0 4px; }
+#insights .tb { padding: 4px 0 6px; }
+#insights .tb .tl { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: 10px; font-size: var(--csm-text-body); }
+#insights .tb .tl .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#insights .tb .tl .v { font-variant-numeric: tabular-nums; font-weight: 500; }
+#insights .tb .t { display: block; height: 6px; margin-top: 5px; border-radius: 2px; background: var(--viz-track); overflow: hidden; }
+#insights .tb .t b { display: block; height: 100%; border-radius: 2px; }
+#insights #in-tip { position: fixed; z-index: 20; pointer-events: none; padding: 6px 9px; border-radius: 7px; background: var(--color-surface-raised); box-shadow: 0 6px 20px #000a;
+  font-size: var(--csm-text-meta); line-height: 16px; white-space: pre; display: none; left: 0; top: 0; }
+
+/* ---------- a small window ---------- */
+@media (max-width: 420px) {
+  #insights .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+  #insights .tile .figure { font-size: 22px; line-height: 26px; }
+  #insights .hb { grid-template-columns: 90px minmax(0, 1fr) 62px; }
+  #insights .li { gap: 6px; }
+  #insights .li .m { display: none; }
+  #insights .li.task { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 4px; padding: 4px 0; }
+  #insights .li.task > .n { grid-column: 1 / -1; }
+  #insights .li.task > .m { display: block; }
+  #insights .heat { grid-template-columns: 24px repeat(24, minmax(0, 1fr)); gap: 1px; font-size: 9px; }
+  #insights .heat .hh:nth-child(6n + 5) { visibility: hidden; } /* every 6 hours, not every 3 */
+  #insights .heat i { height: 12px; }
+}
+/* The strip hides group heads' hints; Insights keeps its range picker. */
+@media (max-width: 299px) {
+  #insights > .group-head .hint { display: block; }
+  #insights .tiles { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---------- motion ---------- */
+#insights.entering :is(.tile, .g12 > .box) { animation: in-rise 220ms var(--ease-enter) both; animation-delay: calc(var(--i) * 30ms); }
+#insights.entering .g12 > .box svg .in-bar { transform-box: fill-box; transform-origin: 50% 100%; animation: in-grow 320ms var(--ease-enter) both; animation-delay: calc(var(--i) * 30ms + 90ms); }
+#insights.entering .g12 > .box svg .draw { stroke-dasharray: 1; animation: in-draw 480ms var(--ease-enter) both; animation-delay: calc(var(--i) * 30ms + 90ms); }
+#insights.entering .g12 > .box svg circle:not(.hd) { animation: in-fade 180ms ease-out both; animation-delay: calc(var(--i) * 30ms + 420ms); }
+#insights.entering .g12 > .box :is(.stack, .hb .t b, .tb .t b) { animation: in-fill 380ms var(--ease-enter) both; animation-delay: calc(var(--i) * 30ms + 90ms); }
+#insights.entering .heat i { animation: in-fade 240ms ease-out both; animation-delay: calc(var(--i) * 30ms + 60ms + var(--c) * 1ms); }
+@keyframes in-rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes in-grow { from { transform: scaleY(0); } }
+@keyframes in-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes in-fill { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes in-fade { from { opacity: 0; } }
+/* A range change: the bands, the bars and the hours move to their new size in 200 ms; the charts with time on their axis grow again. */
+#insights .stack > span { transition: flex-grow 200ms var(--ease-standard), opacity 120ms ease; }
+#insights .hb .t b, #insights .tb .t b { transition: width 200ms var(--ease-standard); }
+#insights .heat i { transition: background-color 200ms var(--ease-standard); }
+#insights .regrow svg .in-bar { transform-box: fill-box; transform-origin: 50% 100%; animation: in-grow 220ms var(--ease-standard) both; }
+#insights .regrow svg .draw { stroke-dasharray: 1; animation: in-draw 260ms var(--ease-standard) both; }
+#insights .regrow svg circle:not(.hd) { animation: in-fade 160ms ease-out 160ms both; }
+#insights .flash { animation: in-fade 180ms ease-out; }
+#insights .fresh { animation: in-fade 200ms ease-out both; }
+#insights.instant :is(.stack > span, .hb .t b, .tb .t b, .heat i) { transition: none; }
+/* Reduce Motion: the design system stops every animation; the entrance and a range change fade in
+   by a transition (insights.js), and the bands and bars take their new size at once. */
+@media (prefers-reduced-motion: reduce) {
+  #insights .stack > span, #insights .hb .t b, #insights .tb .t b { transition: none; }
+}
+
+/* ---------- hover: the accent ---------- */
+#insights svg .band { fill: var(--color-text-accent); opacity: 0; transition: opacity 120ms ease; }
+#insights svg .col:hover .band { opacity: .08; }
+#insights svg .in-bar, #insights svg .seg { transition: opacity 120ms ease, fill-opacity 120ms ease, fill 120ms ease; }
+#insights svg .col:hover rect.in-bar { fill: var(--color-text-accent); fill-opacity: 1; }
+#insights svg:has(.col:hover) .col:not(:hover) :is(.in-bar, .seg) { opacity: .45; }
+#insights svg[data-hl] .seg { opacity: .2; }
+#insights svg[data-hl="0"] .seg.m0, #insights svg[data-hl="1"] .seg.m1, #insights svg[data-hl="2"] .seg.m2, #insights svg[data-hl="3"] .seg.m3, #insights svg[data-hl="4"] .seg.m4 { opacity: 1; }
+#insights #in-mleg span { cursor: default; transition: opacity 120ms ease; }
+#insights #in-mleg:has(span:hover) span:not(:hover) { opacity: .5; }
+#insights svg .xl { stroke: var(--color-text-accent); stroke-opacity: .45; stroke-width: 1; }
+#insights svg .xl, #insights svg .hd { opacity: 0; transition: opacity 120ms ease; }
+#insights svg .col:hover :is(.xl, .hd) { opacity: 1; }
+#insights .heat i:hover { outline: 1.5px solid var(--color-text-accent); outline-offset: -1px; }
+#insights .stack:has(span:hover) > span:not(:hover) { opacity: .45; }
+#insights .hb, #insights .tb, #insights .li.task { border-radius: 6px; margin: 0 -6px; padding-left: 6px; padding-right: 6px; transition: background-color 120ms ease; }
+#insights :is(.hb, .tb, .li.task):hover { background: var(--color-overlay-hover); }
+#insights .runs i:hover { outline: 1.5px solid var(--color-text-accent); outline-offset: 1px; }

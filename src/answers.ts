@@ -19,6 +19,7 @@ import { fromPage, fromPlugin, signed } from "./keys.ts";
 import { activeAgents } from "./agents.ts";
 import { safe } from "./server-kit.ts";
 import { shownStatus } from "./snapshot.ts";
+import { noteCard } from "./stats.ts";
 
 export const HOLD_MS = 20_000; // how long the mod's ask waits for an answer
 export const LISTEN_MS = 60_000; // a mod that asked this recently is there to take one
@@ -110,6 +111,7 @@ function deliver(sid: string) {
   const w = waiters.get(sid);
   if (!w) return;
   r.state = "sent";
+  noteCard(sid, r.at); // for Insights: answered from the card, at the click
   end(sid, w, Response.json({ text: r.text }));
   slot(sid, "answer", ARRIVE_MS, () => {
     if (s.reply !== r || r.state !== "sent") return; // its prompt arrived, or a newer closing came
@@ -199,6 +201,7 @@ async function answer(req: Request, sid: string): Promise<Response> {
   clearTimers(sid);
   // Pending only until the mod takes it: at once when it's asking, at its next ask otherwise.
   const r: Reply = (s.reply = { text, i: said !== undefined ? -1 : i, at: now, state: "pending" });
+  noteCard(sid, now, false); // your act ends its needs-you time here; it counts once it's sent
   slot(sid, "answer", GIVE_UP_MS, () => {
     if (s.reply !== r || r.state !== "pending") return;
     r.state = "failed"; // no mod took it: the card needs you again

@@ -1,4 +1,4 @@
-/* mac-app-design 0.18.0 (icons.js). Vendored: don't edit here. Change it in the design repo and vendor again. */
+/* mac-app-design 0.19.0 (icons.js). Vendored: don't edit here. Change it in the design repo and vendor again. */
 // The family's icons: drawn on a 24 px grid, all in the same 1.25 px stroke (base.css sets it).
 // One source for both apps. In a page:
 //   DesignIcons.svg("folder")        an inline <svg class="i"> string
@@ -62,7 +62,8 @@
     "play": "<path d=\"M8 5.5v13a.6.6 0 0 0 .9.5l10.2-6.5a.6.6 0 0 0 0-1L8.9 5a.6.6 0 0 0-.9.5z\"/>",
     "circle": "<circle cx=\"12\" cy=\"12\" r=\"9\"/>",
     "open": "<path d=\"M14 4h6v6\"/><path d=\"m20 4-9 9\"/><path d=\"M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4\"/>",
-    "cloud": "<path d=\"M7 18.5h10.5a4 4 0 0 0 .6-7.95 6 6 0 0 0-11.55-1.3A4.75 4.75 0 0 0 7 18.5Z\"/>" // a cloud; a solid mark fills it (fill: currentColor; stroke: none)
+    "cloud": "<path d=\"M7 18.5h10.5a4 4 0 0 0 .6-7.95 6 6 0 0 0-11.55-1.3A4.75 4.75 0 0 0 7 18.5Z\"/>", // a cloud; a solid mark fills it (fill: currentColor; stroke: none)
+    "chart": "<rect x=\"3.5\" y=\"13\" width=\"4.5\" height=\"7.5\" rx=\"1.25\"/><rect x=\"9.75\" y=\"8.5\" width=\"4.5\" height=\"12\" rx=\"1.25\"/><rect x=\"16\" y=\"3.5\" width=\"4.5\" height=\"17\" rx=\"1.25\"/>" // three bars on one baseline, for counts over time
   };
   // Icons that move: a spinner turns, an alert breathes while it's new, a bot breathes while it works,
   // a ring turns while something goes out and closes into a check when it lands (inline only: its

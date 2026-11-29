@@ -50,6 +50,7 @@ claude plugin uninstall session-monitor@claude-session-monitor
 - **Last 7 Days** (⌘1). **Active** shows cards, most urgent first: what needs you, what's working, anything touched in the last two hours (pick 4, 8, 12 or 24 in its header) and anything set to pick up again on its own. Under it, the rest of the week comes as rows by day. While the pointer is on a card or a row, nothing moves.
 - **All Sessions** (⌘2). Every session by day, searchable by title, first prompt, project or last recap; accents and capitals don't matter. On first run it fills in from the sessions the Claude app already has.
 - **Scheduled** (⌘3). Your scheduled tasks from the Claude app, with when each one runs next, how its last run went and a dot for each of its last seven runs. A task that should have run and didn't says Missed. One the Claude app couldn't start says Can't run, in red, with why. It shows in Active too and counts as needing you, and a click opens the run that holds it up. A one-time task moves to Ran once after it runs. A task's runs show in the other views with a calendar clock by their time.
+- **Insights** (⌘4). How your sessions, the waits on you, tokens, the plan and scheduled tasks went over the last 24 hours, 7 days or 30 days. See [Insights](#insights).
 
 **Pins.** Click the pin at the end of a card's or a row's top line to pin a session (in the app, Pin is also in the right-click menu). A pinned session moves up in its group, right after what needs you, and keeps its pin after a restart. Click it again to unpin.
 
@@ -88,6 +89,25 @@ mkdir -p ~/.claude-session-monitor/probe && cd ~/.claude-session-monitor/probe &
 ```
 
 Choose **Yes, I trust this folder**, then quit with Ctrl-C. Until then, the meter updates only when you use `claude` in a terminal. With the [plugin](#the-plugin), every session hands the app its numbers and none of this is needed.
+
+## Insights
+
+![Insights on the demo's made-up data: the figures with their change, activity by hour, plan usage by week and tokens by model](insights.png)
+
+Insights is the fourth view (⌘4). Pick **last 24 hours**, **last 7 days** or **last 30 days** in its header; it keeps your choice. It reads again every minute while it's open. Point at any chart for its numbers.
+
+- **Figures.** How many times a session needed you and the median wait, the time you kept them waiting and the longest wait, the time sessions spent working and how many worked at once on average, output tokens, and how much of the plan's week you've used. Beside each figure but the plan's, the change from the same length of time before it, in green when it's better for you (fewer waits, more work done) and red when it's worse. Tokens change in gray.
+- **Activity by hour.** Time working by weekday and hour, lighter where it's busier.
+- **Plan usage by week.** This week's share of the plan against the weeks before it (up to three) and an even pace, from the same readings as [Weekly usage](#weekly-usage).
+- **Tokens by model.** Tokens over the range by model: Opus violet, Sonnet magenta, Haiku blue, Fable aqua, any other gray. Point at a model in the legend to see only its part.
+- **Turn results.** How turns ended: done, asked you, an error or stopped by you, with API errors and the answers you gave from a card.
+- **Tokens by kind.** Output, input and written to cache, then read from cache and each model's tokens and working time.
+- **Trends.** Eight bars for each figure but the plan's: the range and the seven before it, each the same length.
+- **Time by project, Sessions at once, Top sessions by tokens, Effort and settings.** Working time by project folder, the most sessions working at once in each hour of the day, the five sessions with the most tokens, and the share of working time at each effort and with fast mode, ultracode or an advisor.
+- **Needed you.** How many times sessions needed you over the range.
+- **Scheduled tasks.** The last seven runs of each task, its streak and how long its runs take.
+
+The numbers come from the hook's events as they arrive, kept by the hour on this Mac in `sessions.db` for 240 days (see [privacy](privacy.md)). Counting starts the day the app is installed, so at first the view says when it began and draws the time before it as empty. Tokens are the exception: turn on **Count tokens** in Settings (⌘,) and the app reads the token counts in your Claude Code transcripts, the ones already on disk too, so tokens fill in from before you installed it; the token panels say so while it reads them. It's off at first, and until you turn it on the token panels say Count tokens is off.
 
 ## The window
 

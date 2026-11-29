@@ -11,6 +11,9 @@
 //   bun test/demo.ts --anatomy → only three cards, for docs/card-anatomy.png: one needs you,
 //                               one works, one is done with a folder, a relative and a task
 //
+// Insights always has 60 days of made-up history (written into the demo's sessions.db before the
+// server starts), and Count tokens is on.
+//
 // Answering and allowing from a card need the app's page key (src/keys.ts). The server here takes
 // the hash of a made-up key, DEMO_PAGE_KEY in test/keys.ts, or CSM_PAGE_KEY_SHA256 if it's set. A
 // page in a plain browser has no key and only looks; to answer from one, set it in the page's
@@ -565,6 +568,80 @@ if (ANATOMY) {
   m.db.close();
 }
 
+// Insights' history, made up from scratch: 60 days of hours (time working by project, effort,
+// model and setting, turn endings, sessions at once, tokens per model), waits on you, tokens
+// for some of the demo's own sessions (Top sessions) and the plan's three weeks before this one.
+// Written into sessions.db and usage-history.jsonl before the server starts; Count tokens is on.
+{
+  const m = await import("../src/db.ts");
+  const St = await import("../src/stats.ts");
+  m.openDatabase();
+  const db = m.db, H = 3_600_000, DAYS = 60, at0 = Date.now();
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)];
+  const sids = [...new Set(readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).sid as string))];
+  const names = ["web-app", "infra", "analytics", "billing-api", "docs", "marketing-site", "cli"], weights = [6, 4, 3, 2, 2, 1, 1];
+  const models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5-20251001"]; // one dated ID: its name is still Haiku 4.5
+  const efforts = ["high", "high", "xhigh", "medium", "max", "low", "none"];
+  const add = db.prepare("INSERT INTO hours (hour, k, v) VALUES (?1, ?2, ?3) ON CONFLICT (hour, k) DO UPDATE SET v = v + excluded.v");
+  const max = db.prepare("INSERT INTO hours (hour, k, v) VALUES (?1, ?2, ?3) ON CONFLICT (hour, k) DO UPDATE SET v = max(v, excluded.v)");
+  const wait = db.prepare("INSERT OR IGNORE INTO waits (sid, at, ms) VALUES (?, ?, ?)");
+  const stok = db.prepare("INSERT INTO stoks (sid, hour, model, n) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (sid, hour, model) DO UPDATE SET n = n + excluded.n");
+  db.transaction(() => {
+    db.query("UPDATE meta SET value = ? WHERE key = 'stats_since'").run(String(St.hourOf(at0 - DAYS * 86_400_000)));
+    // The hour now is the server's to count, from the demo's own sessions.
+    for (let h = St.hourOf(at0 - DAYS * 86_400_000); h < St.hourOf(at0); h += H) {
+      const d = new Date(h), wd = d.getDay(), hr = d.getHours(), weekday = wd >= 1 && wd <= 5;
+      const p = hr >= 9 && hr < 19 ? (weekday ? 0.85 : 0.3) : hr >= 20 && hr < 23 ? 0.25 : 0.03;
+      if (rnd() > p) continue;
+      const n = 1 + Math.floor(rnd() * (weekday ? 3.5 : 2));
+      let work = 0, longest = 0;
+      for (let k = 0; k < n; k++) {
+        const ms = Math.round(H * (0.2 + 0.8 * rnd()));
+        work += ms; longest = Math.max(longest, ms);
+        let r = rnd() * weights.reduce((a, b) => a + b, 0), j = 0;
+        while ((r -= weights[j]) > 0) j++;
+        const model = rnd() < 0.65 ? models[0] : rnd() < 0.8 ? models[1] : models[2];
+        add.run(h, `proj:${names[j]}`, ms); add.run(h, `eff:${pick(efforts)}`, ms); add.run(h, `model:${model}`, ms);
+        if (rnd() < 0.2) add.run(h, "fast", ms);
+        if (rnd() < 0.15) add.run(h, "ultra", ms);
+        if (rnd() < 0.35) add.run(h, "adv", ms);
+        const o = Math.round((ms / 1000) * (8 + rnd() * 20)), w = Math.round(o * (2 + rnd() * 4)), cr = Math.round(o * (40 + rnd() * 80));
+        add.run(h, `tok:${model}:o`, o); add.run(h, `tok:${model}:i`, Math.round(o * 0.08)); add.run(h, `tok:${model}:w`, w); add.run(h, `tok:${model}:r`, cr);
+        if (sids.length) stok.run(pick(sids), h, model, o + Math.round(o * 0.08) + w + cr);
+        if (rnd() < 0.3) { const a = Math.round(o * 0.05); add.run(h, "tok:claude-fable-5-2:o", a); add.run(h, "tok:claude-fable-5-2:i", a * 3); add.run(h, "tok:claude-fable-5-2:r", a * 40); }
+      }
+      add.run(h, "work", work);
+      max.run(h, "busy", Math.min(H, Math.round(longest + (work - longest) * 0.3)));
+      max.run(h, "conc", n);
+      for (let t = Math.round(work / (12 * 60_000)); t > 0; t--) {
+        const x = rnd();
+        add.run(h, x < 0.62 ? "t:done" : x < 0.86 ? "t:asks" : x < 0.95 ? "t:stopped" : "t:error", 1);
+        if (x >= 0.95) add.run(h, rnd() < 0.6 ? "api:overloaded" : "api:limit", 1);
+      }
+      if (rnd() < 0.25) add.run(h, "card", 1 + Math.floor(rnd() * 2));
+      if (rnd() < 0.45 && sids.length) {
+        const t = h + Math.floor(rnd() * H);
+        wait.run(pick(sids), t, Math.min(at0 - t, rnd() < 0.08 ? Math.round(rnd() * 3 * H) : Math.round(15_000 + rnd() * 20 * 60_000)));
+      }
+    }
+  })();
+  m.db.close();
+  // The plan's three weeks before this one, a reading every 5 hours, ahead of this week's.
+  const resets = weekResets * 1000, WEEK = 7 * 86_400_000, earlier: string[] = [];
+  for (let w = 3; w >= 1; w--) {
+    const r = resets - w * WEEK;
+    let pct = 0;
+    for (let t = r - WEEK + 2 * H; t < r; t += 5 * H) {
+      const next = Math.min(100, pct + rnd() * 2.4);
+      if (Math.round(next) !== Math.round(pct)) earlier.push(JSON.stringify({ at: t, pct: Math.round(next), resets: r }));
+      pct = next;
+    }
+  }
+  writeFileSync(join(dir, "usage-history.jsonl"), earlier.join("\n") + "\n" + readFileSync(join(dir, "usage-history.jsonl"), "utf8"));
+}
+
 // Cloud sessions only with --edge (never in the GIF or the anatomy): three made-up ones and a
 // bridge row, in a fake copy of the Claude app's web cache (test/cloud-cache.ts). The real cache is never read.
 const CLOUD_DEMO = EDGE && !GIF && !ANATOMY;
@@ -576,7 +653,7 @@ const server = Bun.spawn(["bun", join(import.meta.dir, "..", "server.ts")], {
   env: {
     ...process.env, CSM_PORT: String(PORT), CSM_DIR: dir,
     CSM_APP_SESSIONS: join(dir, "app"), CSM_PROJECTS: join(dir, "none"),
-    CSM_CLOUD: CLOUD_DEMO ? "1" : "", CSM_CLAUDE_WEB: web,
+    CSM_CLOUD: CLOUD_DEMO ? "1" : "", CSM_CLAUDE_WEB: web, CSM_TOKENS: "1", // Insights counts tokens
     CSM_PAGE_KEY_SHA256: process.env.CSM_PAGE_KEY_SHA256 || demoKeyHash(DEMO_PAGE_KEY),
   },
   stdout: "inherit",

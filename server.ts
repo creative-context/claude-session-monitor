@@ -9,7 +9,7 @@
 
 import { type FSWatcher, mkdirSync, statSync, watch } from "node:fs";
 import { join } from "node:path";
-import { CLAUDE_WEB, CLOUD, CLOUD_EVERY_MS, DIR, LOG, PORT } from "./src/config.ts";
+import { CLAUDE_WEB, CLOUD, CLOUD_EVERY_MS, DIR, LOG, PORT, PROJECTS, TOKENS } from "./src/config.ts";
 import { bumpView, onBump, sessions, version } from "./src/state.ts";
 import { hydrate, checkAppAsks } from "./src/session.ts";
 import { makePluginKey } from "./src/keys.ts";
@@ -20,7 +20,11 @@ import { readDesktopSessions } from "./src/desktop.ts";
 import { scanAllAgents } from "./src/agents.ts";
 import { scanAdvisors } from "./src/advisor.ts";
 import { loadHistory, PROBE_EVERY, probeUsage, readUsage, usageView } from "./src/usage.ts";
-import { SERVER, snapshot } from "./src/snapshot.ts";
+import { SERVER, needsNow, snapshot } from "./src/snapshot.ts";
+import { checkNeeds } from "./src/stats.ts";
+import { fillTokens, readTokens, stopFill } from "./src/tokens.ts";
+import { fillMain } from "./src/tokread.ts";
+import { type Range, SPANS, insights } from "./src/insights.ts";
 import { answerRoutes, checkAnswers } from "./src/answers.ts";
 import { checkPermits, permissionRoutes } from "./src/permissions.ts";
 import { checkCloud, findCloud, openArgs } from "./src/cloud.ts";
@@ -42,6 +46,14 @@ function routes(req: Request, url: URL): Response | Promise<Response> | undefine
   if (url.pathname.startsWith("/api/answer/")) return answerRoutes(req, url);
   // Allowing or denying a permission from the card, and the plugin's hook holding it (src/permissions.ts).
   if (url.pathname.startsWith("/api/permission/")) return permissionRoutes(req, url);
+
+  // Insights: what the view draws for the last day, week or month (src/insights.ts). Read only.
+  if (url.pathname === "/api/insights") {
+    const range = url.searchParams.get("range") ?? "week";
+    if (!Object.hasOwn(SPANS, range)) return new Response("Expected range=day, week or month", { status: 400 });
+    persist(); // the counts of the last moments are in it
+    return Response.json(insights(range as Range), { headers: { "cache-control": "no-store" } });
+  }
 
   if (url.pathname === "/api/history") {
     persist(); // so this week's latest changes are in it
@@ -113,9 +125,12 @@ function sendSoon() {
     sendTimer = undefined;
     lastSend = Date.now();
     safe("checkTurns", checkTurnsSoon)();
+    safe("checkNeeds", needsTick)(); // a session that starts or stops needing you, for Insights
     safe("send", () => server?.broadcast())();
   }, Math.max(SEND_SOON, SEND_GAP - (Date.now() - lastSend)));
 }
+
+const needsTick = () => { const now = Date.now(); checkNeeds(now, (s) => needsNow(s, now)); };
 
 // The database gets the change 2 s later, with whatever else changed by then.
 let writeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -224,7 +239,7 @@ export function start() {
     routes,
     startedWords: () => `${sessions.size} sessions from the log`,
     // Write everything once more on the way out (the app stops the server on quit).
-    stop: () => { persist(true); savePosition(); db.close(); },
+    stop: () => { stopFill(); persist(true); savePosition(); db.close(); },
     start: () => {
       mkdirSync(DIR, { recursive: true, mode: 0o700 });
       safe("pluginKey", makePluginKey)(); // the folder only for you, and this start's plugin key (src/keys.ts)
@@ -242,6 +257,12 @@ export function start() {
       safe("persist", persist)();
       // Cloud sessions, only with the app's setting on: the cache's files looked at now and every
       // CLOUD_EVERY_MS, read again only when one changed.
+      // Tokens, only with the app's setting on: what the transcripts on disk hold that wasn't read
+      // yet, in a child process, then each live session's files as they grow (src/tokens.ts).
+      if (TOKENS) {
+        console.log(`${new Date().toISOString()} count tokens on, from ${PROJECTS}`);
+        setTimeout(safe("fillTokens", () => fillTokens()), 1500);
+      }
       if (CLOUD) {
         console.log(`${new Date().toISOString()} cloud sessions on, from ${CLAUDE_WEB}`);
         safe("checkCloud", checkCloud)();
@@ -281,6 +302,8 @@ export function start() {
       [1, "watchLog", watchLog],
       [1, "checkAnswers", checkAnswers], // a card whose session's mod stopped asking can't send
       [1, "checkPermits", () => checkPermits()], // a permission whose mod stopped asking, or whose session moved on
+      [1, "checkNeeds", needsTick], // needs-you times for Insights, by the one rule (the clock ends a stale one)
+      [1, "readTokens", () => readTokens()], // tokens of live sessions, only with Count tokens on
       [2, "pump", pump], // in case a file event was missed
       [2, "usage", usageTick],
       [3, "checkProcesses", checkProcesses],
@@ -296,4 +319,9 @@ export function start() {
   setInterval(safe("probeUsage", () => probeUsage(STATUS_LINE)), PROBE_EVERY);
 }
 
-if (import.meta.main) start();
+// `--fill-tokens`: the child that reads the transcripts on disk for tokens (src/tokread.ts), with
+// nothing else of the server started.
+if (import.meta.main) {
+  if (process.argv.includes("--fill-tokens")) await fillMain(PROJECTS);
+  else start();
+}

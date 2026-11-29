@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.0
+
+- Insights, a fourth view (⌘4): how your sessions went over the last 24 hours, 7 days or 30 days. The time you were needed and kept them waiting, the time they worked and how many at once, output tokens and the plan's week, each but the plan's with its change from the time before it, green when it's better for you and red when it's worse (tokens in gray); activity by hour, the plan's week against the weeks before, tokens by model and by kind, turn results, eight-bar trends, time by project, sessions at once, top sessions by tokens, effort and settings, and scheduled tasks' last runs. Point at any chart for its numbers. Counting starts the day you install this version, kept by the hour on this Mac for 240 days.
+- Count tokens, in Settings: reads the token counts in your Claude Code transcripts, the ones on disk too, so Insights' tokens go back before you installed it. Off by default.
+- The views' words in the header give way to their icons below 1100 px instead of 940, and in a small window the view buttons are a little narrower, to make room for the fourth.
+
 ## 0.11.0
 
 - The header's counts are menus: a click opens one and a second click closes it, pointing at the next count switches while one is open, and a click outside or Escape closes it. Show these cards, at the menu's foot, does what a click on the count did. The menu takes the window's height below its count, so it fits in a short window. Before, they opened on hover and a click closed them.

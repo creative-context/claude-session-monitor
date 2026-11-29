@@ -18,6 +18,9 @@
 // Allow or Deny send it; a page without it, in a plain browser, only looks: its answers open
 // the session and no permission shows Allow or Deny.
 // Cloud sessions from the demo's made-up Claude app cache: their cards, foot, tooltip and opening.
+// Insights: each range, the picker kept, a range change, hover on each chart, the header's four
+// views, a brand-new install (a second server on an empty folder, port 4752), tokens off,
+// filling in and a short history (the demo's replies changed in the test), Reduce Motion.
 // In each window size the page has a layout for,
 // in a browser and inside the app (?embed). Opening a session is caught, never sent.
 // Screenshots of each state go in the folder given.
@@ -25,7 +28,7 @@
 //   bun test/page.ts [out folder]    (port 4751; Playwright from ../mac-app-design)
 //
 // Playwright comes from the design system's clone next to this folder, as its compare tool does.
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEMO_PAGE_KEY, demoKeyHash, pluginFetch } from "./keys.ts";
@@ -205,11 +208,12 @@ try {
     await settle(page);
     const shot = (what: string) => page.screenshot({ path: join(OUT, `${size.name}${mode ? "-app" : ""}-${what}.png`) });
 
-    for (const view of ["week", "history", "scheduled"]) {
+    for (const view of ["week", "history", "scheduled", "insights"]) {
       if (view !== "week") {
         // The app has the view switch in its toolbar; the page's is hidden there.
         await page.evaluate((v: string) => (document.querySelector(`[data-view="${v}"]`) as HTMLElement).click(), view);
         await page.waitForSelector(`#${view}:not([hidden])`);
+        if (view === "insights") await page.waitForSelector('#insights[data-settled="true"]'); // drawn, its entrance over
       }
       await page.evaluate(() => document.getElementById("content")!.scrollTo({ top: 0 }));
       await settle(page);
@@ -2278,6 +2282,271 @@ try {
     await page.screenshot({ path: join(OUT, "no-key.png") });
     ok(errors.length === 0, `no key: nothing errors (${errors.join(" | ").slice(0, 200)})`);
     await page.close();
+  }
+
+  // Insights, the fourth view, drawn from /api/insights. In each window size: each range on the
+  // demo's made-up history, the picker remembered, a range change that moves what stays and
+  // grows the time charts again, hover on each chart in the accent with its tooltip, nothing cut
+  // or past the window, and the header with its four views. Then the states the demo doesn't
+  // have: a brand-new install (a second server on an empty folder, Count tokens off, as it
+  // ships) and, from the demo's own replies changed in the test, tokens off, tokens filling in
+  // and a short history. A search and a count menu from Insights, the app's setView, Reduce
+  // Motion, a stale reply dropped, and no console errors.
+  {
+    const EMPTY_PORT = 4752, emptyBase = `http://127.0.0.1:${EMPTY_PORT}`;
+    const emptyDir = mkdtempSync(join(tmpdir(), "csm-empty-"));
+    mkdirSync(join(emptyDir, "app"), { recursive: true });
+    const empty = Bun.spawn(["bun", join(import.meta.dir, "..", "server.ts")], {
+      stdout: "ignore", stderr: "ignore",
+      env: { ...process.env, CSM_PARENT_PID: String(process.pid), CSM_PORT: String(EMPTY_PORT), CSM_DIR: emptyDir, CSM_APP_SESSIONS: join(emptyDir, "app"), CSM_PROJECTS: join(emptyDir, "none"), CSM_TOKENS: "", CSM_CLOUD: "", CSM_PAGE_KEY_SHA256: demoKeyHash(DEMO_PAGE_KEY) },
+    });
+    for (let i = 0; i < 80; i++) { try { if ((await fetch(emptyBase + "/api/state")).ok) break; } catch {} await Bun.sleep(100); }
+    try {
+    const RANGES = { day: ["last 24 hours", "Last 8 days"], week: ["last 7 days", "Last 8 weeks"], month: ["last 30 days", "Last 240 days"] } as Record<string, [string, string]>;
+    const errorsOf = (page: any) => { const e: string[] = []; page.on("pageerror", (x: any) => e.push(String(x))); page.on("console", (m: any) => { if (m.type() === "error") e.push(m.text()); }); return e; };
+    const openInsights = async (page: any) => {
+      await page.evaluate(() => (document.querySelector('[data-view="insights"]') as HTMLElement).click());
+      await page.waitForSelector('#insights:not([hidden])[data-settled="true"]');
+    };
+    // What Insights shows: words that must never appear, and whether anything is cut or past the window.
+    const looks = (page: any) => page.evaluate(() => {
+      const root = document.getElementById("insights")!, c = document.getElementById("content")!, cr = c.getBoundingClientRect();
+      const text = root.innerText;
+      const past = [...root.querySelectorAll(".box, .tile, .group-head, .hb, .tb, .li, .kv, .heat, svg")].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.left < cr.left - 1 || r.right > cr.right + 1); }).map((e) => (e as HTMLElement).className?.baseVal ?? (e as HTMLElement).className);
+      const cut = [...root.querySelectorAll(".box, .tile .fr, .kv .v, .in-mini h4, .scale")].filter((e) => (e as HTMLElement).scrollWidth > (e as HTMLElement).clientWidth + 1).map((e) => (e as HTMLElement).className);
+      const bad = text.match(/1970|NaN|undefined|null|Infinity|0h 60m|\b\d{3,}m\b|answered in 0s|longest 0m/g) ?? [];
+      return { text, past, cut, bad, sideways: c.scrollWidth > c.clientWidth + 1, boxes: root.querySelectorAll(".g12 > .box").length, tiles: root.querySelectorAll(".tile").length };
+    });
+    // Replies changed in the test, from the demo's own: tokens off, filling in, a short history.
+    const doctor = (how: string) => (j: any) => {
+      const zeroTok = () => { for (const k of ["out", "inp", "cacheWrite", "cacheRead"]) j.figures[k] = 0; j.blocks.out = j.blocks.out.map(() => 0); for (const t of j.time) t.tok = {}; j.top = []; for (const m of j.models) m.tok = [0, 0, 0, 0]; };
+      if (how === "off") { j.tokens = { on: false, since: 0, filling: false }; zeroTok(); }
+      if (how === "filling") { j.tokens = { on: true, since: 0, filling: true }; zeroTok(); }
+      if (how === "short") {
+        // Counting began three days ago: nothing before it, in the blocks and in the window's time.
+        const since = new Date(j.now - 3 * 86_400_000).setMinutes(0, 0, 0);
+        j.since = since; j.tokens.since = since;
+        j.blocks.starts.forEach((t: number, i: number) => { if (t < since) for (const k of ["workMs", "needs", "waitMs", "out"]) j.blocks[k][i] = i === 7 ? j.blocks[k][i] : 0; });
+        for (const t of j.time) if (t.at < since - 86_400_000) { t.needs = 0; t.waitMs = 0; t.tok = {}; }
+      }
+      return j;
+    };
+    const routeDoctored = (page: any, how: string) => page.route("**/api/insights**", async (r: any) => {
+      const res = await r.fetch();
+      r.fulfill({ response: res, body: JSON.stringify(doctor(how)(await res.json())) });
+    });
+
+    for (const size of SIZES) {
+      const tag = `insights, ${size.name}`;
+      const shot = (page: any, what: string) => page.screenshot({ path: join(OUT, `${size.name}-insights-${what}.png`) });
+      const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 2 });
+      const errors = errorsOf(page);
+      await catchOpens(page);
+      await page.goto(base + "/");
+      await page.waitForSelector("#week .card");
+      await page.evaluate(() => localStorage.removeItem("csm-insights-range"));
+      // The header: four views, the words only past 1100 px, nothing past the window.
+      const head = await page.evaluate(() => {
+        const bs = [...document.querySelectorAll("header .seg [data-view]")] as HTMLElement[];
+        return { n: bs.length, views: bs.map((b) => b.dataset.view).join(","), titles: bs.map((b) => b.title).join(","), words: bs.map((b) => getComputedStyle(b.querySelector("span")!).display !== "none"),
+          inside: bs.every((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth && r.left >= 0; }), icon: !!bs[3].querySelector("svg.i"), wide: document.querySelector("header")!.scrollWidth <= document.querySelector("header")!.clientWidth + 1 };
+      });
+      ok(head.n === 4 && head.views === "week,history,scheduled,insights" && head.titles.endsWith(",Insights") && head.icon, `${tag}: the header has four views, Insights last with its icon (${head.views})`);
+      ok(head.inside && head.wide, `${tag}: the four views fit the header`);
+      ok(head.words.every((w) => w === size.width > 1100), `${tag}: the views' words show only past 1100 px (${head.words})`);
+      await openInsights(page);
+      ok(await page.evaluate(() => document.querySelector('[data-view="insights"]')!.getAttribute("aria-selected") === "true" && document.getElementById("week")!.hidden), `${tag}: its button is selected and the other views hide`);
+      { const text = await page.evaluate(() => document.getElementById("insights")!.innerText); ok(text.includes("Haiku 4.5") && !/\b\d+\.\d+\.\d+\b/.test(text), `${tag}: a dated model ID reads as its name, Haiku 4.5, without its date`); }
+      for (const r of ["week", "day", "month"]) {
+        if (r !== "week") {
+          await page.selectOption("#in-range", r);
+          if (r === "day") {
+            await page.waitForSelector("#insights .regrow", { timeout: 3000 }).catch(() => {});
+            const morph = await page.evaluate(() => ({ regrow: document.querySelectorAll("#insights .regrow").length, entering: document.getElementById("insights")!.classList.contains("entering") }));
+            ok(morph.regrow >= 3 && !morph.entering, `${tag}: a range change grows the time charts again, without the entrance (${morph.regrow})`);
+          }
+          await page.waitForSelector(`#insights[data-range="${r}"][data-settled="true"]`);
+          await page.waitForTimeout(400);
+        }
+        const L = await looks(page);
+        const pick = await page.evaluate(() => document.querySelector("#insights .pick-text")!.textContent + "|" + document.getElementById("in-trendT")!.textContent + "|" + getComputedStyle(document.querySelector("#insights .hint")!).display);
+        ok(pick.startsWith(`${RANGES[r][0]}|${RANGES[r][1]}|`) && !pick.endsWith("none"), `${tag}, ${r}: the picker and the trends say the range (${pick})`);
+        ok(L.boxes === 12 && L.tiles === 5, `${tag}, ${r}: five figures and twelve panels (${L.tiles}, ${L.boxes})`);
+        ok(!L.sideways && !L.past.length && !L.cut.length, `${tag}, ${r}: nothing cut or past the window (${[...L.past, ...L.cut].join(" ")})`);
+        ok(!L.bad.length, `${tag}, ${r}: no empty or broken words (${L.bad.join(", ")})`);
+        await page.evaluate(() => document.getElementById("content")!.scrollTo({ top: 0 }));
+        await shot(page, r);
+      }
+      ok(await page.evaluate(() => localStorage.getItem("csm-insights-range")) === "month", `${tag}: the range is kept`);
+      // The figures' change: beside the figure, colored by what's better, in words in its tooltip.
+      const chg = await page.evaluate(() => [...document.querySelectorAll("#insights .tile .d")].filter((d) => d.textContent).map((d) => {
+        const f = d.parentElement!.querySelector(".figure")!.getBoundingClientRect(), r = d.getBoundingClientRect();
+        return { cls: d.className, tip: (d as HTMLElement).dataset.tip ?? "", label: d.getAttribute("aria-label") ?? "", side: r.left >= f.right, bg: getComputedStyle(d).backgroundColor, color: getComputedStyle(d).color };
+      }));
+      ok(chg.length >= 2 && chg.every((c) => c.side && c.tip && c.tip === c.label && /the 30 days before$/.test(c.tip) && (c.bg === "rgba(0, 0, 0, 0)" || c.bg === "transparent")), `${tag}: each change sits beside its figure, no container, in words (${chg.map((c) => c.tip).join("; ")})`);
+      ok(chg.every((c) => (/good/.test(c.cls) ? c.color !== chg.find((x) => /bad/.test(x.cls))?.color : true)), `${tag}: better and worse are different colors`);
+
+      // Hover on each chart, in the accent, with its tooltip.
+      if (size.name !== "strip") {
+        await page.selectOption("#in-range", "week");
+        await page.waitForSelector('#insights[data-range="week"][data-settled="true"]');
+        await page.waitForTimeout(300);
+        for (const [id, sel] of [["needs", ".col rect[data-tip]"], ["tokdays", ".col rect[data-tip]"], ["conc", ".col rect[data-tip]"], ["plan", ".col rect[data-tip]"], ["mini0", ".col rect[data-tip]"], ["heat", ".heat i"], ["ends", ".stack span"], ["projects", ".hb"], ["topsess", ".tb"], ["tasks", ".runs i"]]) {
+          const el = page.locator(`#in-${id} ${sel}`).nth(1);
+          await el.scrollIntoViewIfNeeded();
+          const b = (await el.boundingBox())!;
+          await page.mouse.move(b.x + b.width / 2, b.y + Math.min(b.height - 2, b.height / 2 + 20));
+          await page.waitForTimeout(180);
+          const h = await page.evaluate((id: string) => {
+            const tip = document.getElementById("in-tip")!, band = document.querySelector(`#in-${id} .col:hover .band`), xl = document.querySelector(`#in-${id} .col:hover .xl`), bar = document.querySelector(`#in-${id} .col:hover rect.in-bar`);
+            return { tip: getComputedStyle(tip).display !== "none" ? tip.textContent : "", band: band ? Number(getComputedStyle(band).opacity) : null, xl: xl ? Number(getComputedStyle(xl).opacity) : null, bar: bar ? getComputedStyle(bar).fill : null,
+              accent: getComputedStyle(document.documentElement).getPropertyValue("--color-text-accent").trim() };
+          }, id);
+          ok(!!h.tip, `${tag}: pointing at ${id} shows its tooltip (${(h.tip ?? "").replace(/\n/g, " / ")})`);
+          if (h.band !== null) ok(h.band > 0, `${tag}: ${id}'s column lights in the accent`);
+          if (h.xl !== null) ok(h.xl > 0, `${tag}: ${id} shows its guide line`);
+          if (id === "needs") ok(h.bar === "rgb(168, 168, 255)" || h.bar === h.accent, `${tag}: the bar pointed at turns the accent (${h.bar})`);
+          if (id === "needs" || id === "heat") await shot(page, `hover-${id}`);
+        }
+        await page.mouse.move(1, 1);
+      }
+      // Keys in Insights reach no card of a hidden view: arrows, Return and ⌘↩ open nothing.
+      await page.locator("#insights .box h3").first().click();
+      const before = opened.length;
+      for (const k of ["ArrowDown", "ArrowRight", "End", "Enter", "Meta+Enter"]) await page.keyboard.press(k);
+      ok(opened.length === before && !(await page.evaluate(() => document.activeElement?.closest("#week, #history, #scheduled"))), `${tag}: keys in Insights open nothing and move to no hidden card`);
+      // A search from Insights goes to All Sessions; a count menu's "Show these cards" to Last 7 Days.
+      const typed = (q: string) => page.evaluate((q: string) => { const el = document.getElementById("q") as HTMLInputElement; el.value = q; el.dispatchEvent(new Event("input")); }, q);
+      await typed("checkout");
+      await page.waitForSelector("#history:not([hidden])");
+      ok(await page.evaluate(() => document.getElementById("insights")!.hidden && document.querySelector('[data-view="history"]')!.getAttribute("aria-selected") === "true"), `${tag}: a search from Insights goes to All Sessions`);
+      await typed("");
+      await openInsights(page);
+      const count = page.locator("#counts [data-pop]:visible").first();
+      if (await count.isVisible()) {
+        await count.click();
+        await page.waitForSelector("#pop.open");
+        await page.locator("#pop .prow[data-all]").click();
+        await page.waitForSelector("#week:not([hidden])");
+        ok(await page.evaluate(() => document.getElementById("insights")!.hidden), `${tag}: a count menu's Show these cards goes to Last 7 Days`);
+      }
+      // Open again: no second entrance.
+      await page.evaluate(() => (document.querySelector('[data-view="insights"]') as HTMLElement).click());
+      ok(!(await page.evaluate(() => document.getElementById("insights")!.classList.contains("entering"))), `${tag}: opened again, no second entrance`);
+      ok(errors.length === 0, `${tag}: nothing errors (${errors.join(" | ").slice(0, 200)})`);
+      await page.close();
+
+      // A brand-new install: an empty folder, Count tokens off as it ships.
+      {
+        const p = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 2 });
+        const errs = errorsOf(p);
+        await p.goto(emptyBase + "/");
+        await p.waitForSelector('[data-view="insights"]');
+        await openInsights(p);
+        const L = await looks(p);
+        const today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" });
+        ok(L.text.includes(`Counting began ${today}.`), `${tag}, brand-new: counting began today (${today})`);
+        ok(/Output tokens\s*Off/.test(L.text) && (L.text.match(/Count tokens is off in Settings\./g) ?? []).length >= 4, `${tag}, brand-new: tokens say Off and the token panels say Count tokens is off`);
+        ok(L.text.includes("Nothing waited on you") && L.text.includes("No waits in this range") && L.text.includes("Nothing needed you in this range."), `${tag}, brand-new: no waits, said plainly`);
+        ok((L.text.match(/Nothing yet/g) ?? []).length >= 4 && L.text.includes("No reading yet") && L.text.includes("No scheduled tasks."), `${tag}, brand-new: empty panels say so, with no 0% bars`);
+        ok(await p.evaluate(() => document.querySelectorAll("#in-ends .stack, #in-effort .stack, #in-projects .hb").length === 0), `${tag}, brand-new: no empty bands or bars`);
+        ok(!L.bad.length && !L.sideways && !L.past.length && !L.cut.length, `${tag}, brand-new: reads well (${[...L.bad, ...L.past, ...L.cut].join(" ")})`);
+        await shot(p, "empty");
+        ok(errs.length === 0, `${tag}, brand-new: nothing errors (${errs.join(" | ").slice(0, 200)})`);
+        await p.close();
+      }
+      // The demo's replies, changed: tokens off, tokens filling in, a short history.
+      for (const how of ["off", "filling", "short"]) {
+        const p = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 2 });
+        const errs = errorsOf(p);
+        await routeDoctored(p, how);
+        let reads = 0;
+        p.on("request", (r: any) => { if (r.url().includes("/api/insights")) reads++; });
+        await p.goto(base + "/");
+        await p.waitForSelector("#week .card");
+        await openInsights(p);
+        const L = await looks(p);
+        if (how === "off") ok(/Output tokens\s*Off/.test(L.text) && (L.text.match(/Count tokens is off in Settings\./g) ?? []).length >= 4 && !(await p.evaluate(() => document.querySelector("#in-tokdays svg, #in-topsess .tb"))), `${tag}, tokens off: Off, and one line in each token panel`);
+        if (how === "filling") {
+          ok((L.text.match(/Filling in from your transcripts…/g) ?? []).length >= 2, `${tag}, filling: the token panels say they're filling in`);
+          await p.waitForTimeout(5600);
+          ok(reads >= 2, `${tag}, filling: read again within 5 s (${reads})`);
+        }
+        if (how === "short") {
+          const since = await p.evaluate(() => fetch("/api/insights?range=week").then((r) => r.json()).then((j) => j.since));
+          const words = `Counting began ${new Date(since).toLocaleDateString("en-US", { month: "short", day: "numeric" })}.`;
+          ok(L.text.includes(words), `${tag}, short history: ${words}`);
+          const empties = await p.evaluate(() => ({ trends: document.querySelectorAll("#in-trends .nobar").length, time: document.querySelectorAll("#in-needs .nobar").length, tips: [...document.querySelectorAll("#in-trends [data-tip]")].filter((e) => (e as HTMLElement).dataset.tip!.includes("Before counting began")).length }));
+          ok(empties.trends >= 8 && empties.tips >= 8 && empties.time >= 1, `${tag}, short history: blocks and days before counting began are drawn empty, not as zero (${JSON.stringify(empties)})`);
+          ok(!(await p.evaluate(() => [...document.querySelectorAll("#insights .tile .d")].some((d) => d.textContent))), `${tag}, short history: no change while the block before started before counting`);
+        }
+        ok(!L.bad.length && !L.sideways && !L.past.length && !L.cut.length, `${tag}, ${how}: reads well (${[...L.bad, ...L.past, ...L.cut].join(" ")})`);
+        await p.evaluate(() => document.getElementById("content")!.scrollTo({ top: 0 }));
+        await shot(p, how);
+        ok(errs.length === 0, `${tag}, ${how}: nothing errors (${errs.join(" | ").slice(0, 200)})`);
+        await p.close();
+      }
+    }
+
+    // In the app: its toolbar's setView opens Insights, the page says which view to the app, and a reply that comes
+    // back after a newer one is dropped.
+    {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
+      const errors = errorsOf(page);
+      await page.addInitScript(() => { (window as any).__posts = []; (window as any).webkit = { messageHandlers: { strip: { postMessage: (m: any) => (window as any).__posts.push(m) } } }; });
+      let first = true;
+      await page.route("**/api/insights?range=day", async (r: any) => { const res = await r.fetch(); if (first) { first = false; await Bun.sleep(1500); } r.fulfill({ response: res }); });
+      await page.goto(base + "/?embed");
+      await page.waitForSelector("#week .card");
+      await page.evaluate(() => (window as any).csm.setView("insights"));
+      await page.waitForSelector('#insights:not([hidden])[data-settled="true"]');
+      ok(await page.evaluate(() => !(window as any).__posts.some((m: any) => m.view)), "insights, in the app: the app's setView opens it without echoing back");
+      await page.evaluate(() => (document.querySelector('[data-view="insights"]') as HTMLElement).click());
+      await page.evaluate(() => (document.querySelector('[data-view="week"]') as HTMLElement).click());
+      await page.evaluate(() => (document.querySelector('[data-view="insights"]') as HTMLElement).click());
+      ok(await page.evaluate(() => (window as any).__posts.some((m: any) => m.view === "insights")), "insights, in the app: a click tells the app's toolbar");
+      await page.waitForSelector('#insights[data-settled="true"]');
+      await page.selectOption("#in-range", "day");
+      await page.waitForTimeout(100);
+      await page.selectOption("#in-range", "month");
+      await page.waitForSelector('#insights[data-range="month"][data-settled="true"]');
+      await page.waitForTimeout(1800);
+      ok(await page.evaluate(() => document.getElementById("insights")!.dataset.range === "month" && document.getElementById("in-trendT")!.textContent === "Last 240 days"), "insights: a reply that comes back after a newer one is dropped");
+      ok(errors.length === 0, `insights, in the app: nothing errors (${errors.join(" | ").slice(0, 200)})`);
+      await page.close();
+    }
+    // Reduce Motion: the entrance and a range change only fade.
+    {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce" });
+      await page.goto(base + "/");
+      await page.waitForSelector("#week .card");
+      await page.evaluate(() => localStorage.setItem("csm-insights-range", "week"));
+      await page.evaluate(() => (document.querySelector('[data-view="insights"]') as HTMLElement).click());
+      await page.waitForSelector("#insights.entering");
+      // The design system stops every animation there; Insights fades in by a transition instead.
+      const enter = await page.evaluate(() => ({ tile: getComputedStyle(document.querySelector("#insights .tile")!).animationName, bar: getComputedStyle(document.querySelector("#insights svg .in-bar")!).animationName, fade: (document.querySelector("#insights .in-main") as HTMLElement).style.transition }));
+      ok(enter.tile === "none" && enter.bar === "none" && /opacity/.test(enter.fade), `insights, Reduce Motion: the entrance only fades (${JSON.stringify(enter)})`);
+      await page.waitForSelector('#insights[data-settled="true"]');
+      await page.selectOption("#in-range", "day");
+      await page.waitForSelector("#insights .regrow");
+      const change = await page.evaluate(() => ({ svg: (document.querySelector("#insights .regrow svg") as HTMLElement).style.transition, bar: getComputedStyle(document.querySelector("#insights .regrow svg .in-bar")!).animationName, band: getComputedStyle(document.querySelector("#insights .stack > span")!).transitionDuration }));
+      ok(/opacity/.test(change.svg) && change.bar === "none" && /^0s/.test(change.band), `insights, Reduce Motion: a range change only fades (${JSON.stringify(change)})`);
+      await page.close();
+      // With motion: the entrance once, panels rising and bars growing.
+      const moving = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
+      await moving.goto(base + "/");
+      await moving.waitForSelector("#week .card");
+      await moving.evaluate(() => (document.querySelector('[data-view="insights"]') as HTMLElement).click());
+      await moving.waitForSelector("#insights.entering");
+      const m = await moving.evaluate(() => ({ tile: getComputedStyle(document.querySelector("#insights .tile")!).animationName, bar: getComputedStyle(document.querySelector("#insights svg .in-bar")!).animationName, heat: getComputedStyle(document.querySelector("#insights .heat i")!).animationName }));
+      ok(m.tile === "in-rise" && m.bar === "in-grow" && m.heat === "in-fade", `insights: the entrance raises the panels, grows the bars and fades the hours in (${JSON.stringify(m)})`);
+      await moving.close();
+    }
+    } finally {
+      empty.kill();
+      await empty.exited;
+      rmSync(emptyDir, { recursive: true, force: true });
+    }
   }
 
   // The scroll log (a bug hunt): off unless the app sets window.__csmScrollLog, and then a scroll

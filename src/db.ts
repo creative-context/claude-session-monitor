@@ -9,7 +9,9 @@ import { relativesOf } from "./desktop.ts";
 import { madeTasks } from "./tasks.ts";
 import { activeAgents } from "./agents.ts";
 import { type Shown, brokenOnce, needsYou, sessionNeedsYou, shownStatus, mostActive } from "./snapshot.ts";
-import { addWorked, mergeWorked, parseWorked, setWorkedLoader, storedWorked, totalOf, workedMs, workedOf, workedFromLog } from "./worked.ts";
+import { addWorked, mergeWorked, parseWorked, setWorkedLoader, setWorkingSink, storedWorked, totalOf, workedMs, workedOf, workedFromLog } from "./worked.ts";
+import { pruneTokens, tokensDatabase } from "./tokens.ts";
+import { addWorking, flushStats, pruneStats, statsFailed, statsPending, statsWritten, turnStarted, useDatabase, workedPiece } from "./stats.ts";
 
 // Every session is kept in ~/.claude-session-monitor/sessions.db: the main view shows
 // the last 7 days, History shows all of it. Only what the cards show is stored (titles,
@@ -77,15 +79,19 @@ function open(file: string) {
   // What History's search looks in (title, prompt, folder and recap), without accents or
   // capitals: SQLite's lower() knows only A to Z, so "Éxito" was never found by "éxito".
   if (!cols.includes("search")) db.exec("ALTER TABLE sessions ADD COLUMN search TEXT");
+  // The end of its last turn counted for Insights (src/stats.ts): one time.
+  if (!cols.includes("stats")) db.exec("ALTER TABLE sessions ADD COLUMN stats TEXT");
   // Things done once, such as filling in the working times from the log (backfillWorked).
   db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
+  useDatabase(db); // Insights' hourly counts and needs-you times (src/stats.ts)
+  tokensDatabase(db); // and its tokens, filled only with Count tokens on (src/tokens.ts)
   db.exec("CREATE INDEX IF NOT EXISTS sessions_last ON sessions(last_at)");
   // A time saved past now (a clock that ran ahead) would keep its session on top for good.
   db.query("UPDATE sessions SET last_at = ?1 WHERE last_at > ?2").run(Date.now(), Date.now() + FUTURE_SLACK_MS);
   db.exec("CREATE INDEX IF NOT EXISTS sessions_task ON sessions(task, first_at)");
   upsert = db.prepare(`INSERT INTO sessions
-    (sid, title, prompt, project, cwd, app_cwd, tp, first_at, last_at, status, outcome, recap, ask, error, note, model, pid, archived, task, sched, wait, relay, advisor, advisor_read, worked)
-    VALUES ($sid, $title, $prompt, $project, $cwd, $app_cwd, $tp, $first_at, $last_at, $status, $outcome, $recap, $ask, $error, $note, $model, $pid, $archived, $task, $sched, $wait, $relay, $advisor, $advisor_read, $worked)
+    (sid, title, prompt, project, cwd, app_cwd, tp, first_at, last_at, status, outcome, recap, ask, error, note, model, pid, archived, task, sched, wait, relay, advisor, advisor_read, worked, stats)
+    VALUES ($sid, $title, $prompt, $project, $cwd, $app_cwd, $tp, $first_at, $last_at, $status, $outcome, $recap, $ask, $error, $note, $model, $pid, $archived, $task, $sched, $wait, $relay, $advisor, $advisor_read, $worked, $stats)
     ON CONFLICT(sid) DO UPDATE SET
       title = coalesce(excluded.title, title), prompt = coalesce(excluded.prompt, prompt),
       project = coalesce(excluded.project, project), cwd = coalesce(excluded.cwd, cwd),
@@ -100,7 +106,7 @@ function open(file: string) {
       advisor = CASE WHEN excluded.advisor_read IS NULL THEN advisor ELSE excluded.advisor END,
       advisor_read = coalesce(excluded.advisor_read, advisor_read),
       -- A session met again in memory reads its row's count first (src/worked.ts); one not read yet keeps it.
-      worked = coalesce(excluded.worked, worked)`);
+      worked = coalesce(excluded.worked, worked), stats = coalesce(excluded.stats, stats)`);
   textOf = db.prepare("SELECT title, prompt, project, recap FROM sessions WHERE sid = ?");
   setSearch = db.prepare("UPDATE sessions SET search = ?1 WHERE sid = ?2 AND search IS NOT ?1"); // only when it differs
   // Rows from before the search column, or written by an older version, get theirs once.
@@ -108,6 +114,8 @@ function open(file: string) {
   if (missing.length) db.transaction(() => { for (const r of missing) setSearch!.run(searchText(r), r.sid); })();
   const one = db.prepare("SELECT worked FROM sessions WHERE sid = ?");
   setWorkedLoader((sid) => parseWorked((one.get(sid) as { worked?: string } | null)?.worked));
+  // Each new piece of working time goes to Insights' hours, written with the row that counted it.
+  setWorkingSink(workedPiece, turnStarted);
   pins.clear();
   for (const r of db.query("SELECT sid FROM sessions WHERE pinned_at IS NOT NULL").all() as { sid: string }[]) pins.add(r.sid);
 }
@@ -174,6 +182,8 @@ export const rowOf = (s: Session) => ({
   $advisor: s.advisor?.model ?? null, $advisor_read: s.advisorRead ?? null,
   // Its time working per day, without the part of a turn still working (src/worked.ts).
   $worked: storedWorked(s.worked),
+  // The end of its last turn counted for Insights (src/stats.ts), so the log read again doesn't count it twice.
+  $stats: s.stats?.tt || s.stats?.w ? JSON.stringify({ tt: s.stats.tt, w: s.stats.w || undefined, k: s.stats.k }) : null,
 });
 const relayOf = (v: unknown): Partial<Session> => {
   try {
@@ -186,6 +196,12 @@ const relayOf = (v: unknown): Partial<Session> => {
       relayed: ids.length ? ids : undefined,
     };
   } catch { return {}; }
+};
+const statsOf = (v: unknown): Session["stats"] => {
+  try {
+    const m = typeof v === "string" ? JSON.parse(v) : null;
+    return typeof m?.tt === "number" ? { tt: m.tt, ...(m.w === true ? { w: true } : {}), ...(/^(done|asks|error|stopped)$/.test(m.k) ? { k: m.k } : {}) } : undefined;
+  } catch { return undefined; }
 };
 const waitOf = (v: unknown): Partial<Session> => {
   try {
@@ -214,7 +230,7 @@ const rowsFault = (e: unknown) => {
   return typeof n !== "number" || [18, 19, 20, 25].includes(n & 0xff); // TOOBIG, CONSTRAINT, MISMATCH, RANGE
 };
 export function persist(all = false) {
-  if (!db || (!all && !allDirty && !dirty.size)) return;
+  if (!db || (!all && !allDirty && !dirty.size && !statsPending())) return;
   const look = all || allDirty ? [...sessions.values()] : [...dirty].flatMap((sid) => sessions.get(sid) ?? []);
   clean();
   const changed: Row[] = [];
@@ -223,7 +239,7 @@ export function persist(all = false) {
     try { row = rowOf(s); } catch (e) { brokenOnce(s.sid, "not saved", e); continue; } // the others still are
     if (!sameRow(written.get(s.sid), row)) changed.push(row);
   }
-  if (!changed.length) return;
+  if (!changed.length && !statsPending()) return;
   try {
     db.transaction(() => {
       for (const row of changed) {
@@ -239,11 +255,15 @@ export function persist(all = false) {
         }
         refreshSearch(row.$sid);
       }
+      // Insights' hourly counts, with the rows whose `to` and turn mark counted them (src/stats.ts).
+      flushStats(db);
     })();
   } catch (e) {
+    statsFailed(); // they wait for the next write
     for (const row of changed) dirty.add(row.$sid); // still to write: the next write tries them again
     throw e;
   }
+  statsWritten();
   // Only once they're in: a write that failed leaves them as not written.
   for (const row of changed) if (!refused.delete(row.$sid)) written.set(row.$sid, row);
 }
@@ -259,7 +279,7 @@ export function loadRecent() {
     if (status === "working" && worked.from == null) worked.from = r.last_at;
     // Only a row saved as working had a turn still open; any other start left behind counts nothing.
     if (status !== "working" && worked.from != null) {
-      if (r.status === "working") addWorked(worked, worked.from, r.last_at);
+      if (r.status === "working") addWorked(worked, worked.from, r.last_at, (a, b) => addWorking({ project: r.project ?? undefined, model: r.model ?? undefined }, a, b));
       worked.from = undefined;
       worked.to = Math.max(worked.to, r.last_at);
     }
@@ -277,6 +297,7 @@ export function loadRecent() {
       advisorRead: typeof r.advisor_read === "number" && r.advisor_read >= 0 ? r.advisor_read : undefined,
       ...(status === "waiting" ? waitOf(r.wait) : {}),
       worked,
+      stats: statsOf(r.stats),
     });
   }
 }
@@ -347,6 +368,7 @@ export function history(q: string, limit: number, offset: number, pinnedOnly = f
 export function forgetOld() {
   persist(true); // a sweep of every session, in case a change came without a bump
   const now = Date.now();
+  if (pruneStats(now)) pruneTokens(now); // Insights keeps 240 days (looked at once an hour)
   const drop = (sid: string) => {
     sessions.delete(sid);
     written.delete(sid);

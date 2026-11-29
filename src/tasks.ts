@@ -254,3 +254,45 @@ export function taskList(now: number) {
     };
   }).sort((a, b) => a.rank - b.rank || (a.next ?? Infinity) - (b.next ?? Infinity) || a.name.localeCompare(b.name));
 }
+
+// For Insights: each task's last 7 scheduled times, oldest first, and whether a run started for
+// each; how many in a row ran and how many in a row didn't, newest back (looking past the 7 shown,
+// as far as its runs are kept); and how long its runs took on average. A paused task shows its runs only.
+const SLOTS_MAX = 60;
+export function taskInsights(now: number) {
+  const q = db?.prepare("SELECT sid, first_at, last_at FROM sessions WHERE task = ? ORDER BY first_at DESC LIMIT 200");
+  return [...tasks.values()].map((t) => {
+    const runs = new Map<string, { first: number; last: number }>();
+    for (const r of (q?.all(t.id) ?? []) as { sid: string; first_at: number | null; last_at: number }[]) runs.set(r.sid, { first: r.first_at ?? r.last_at, last: r.last_at });
+    for (const s of sessions.values()) if (s.task === t.id) runs.set(s.sid, { first: s.first, last: s.last });
+    const list = [...runs.values()].sort((a, b) => b.first - a.first); // newest first
+    const oldest = list.at(-1)?.first;
+    const floor = Math.max(t.created ?? 0, 0) || (oldest != null ? oldest - 60_000 : now - 7 * 86_400_000);
+    const slots: number[] = []; // newest first
+    const c = t.cron ? parseCron(t.cron) : null;
+    if (t.enabled && c) {
+      for (let x = prevRun(c, now - MISSED_GRACE_MS); x != null && x >= floor && slots.length < SLOTS_MAX; x = prevRun(c, x - 60_000)) slots.push(x);
+    } else if (t.enabled && t.at != null && t.at <= now - MISSED_GRACE_MS) slots.push(t.at);
+    let shown: { at: number; ok: boolean }[];
+    let flags: boolean[];
+    if (slots.length) {
+      // A run belongs to the latest scheduled time at most a minute after it started.
+      flags = slots.map((at, i) => {
+        const until = i === 0 ? Infinity : slots[i - 1] - 60_000;
+        return list.some((r) => r.first >= at - 60_000 && r.first < until);
+      });
+      shown = slots.slice(0, RUNS_SHOWN).map((at, i) => ({ at, ok: flags[i] })).reverse();
+    } else {
+      flags = list.map(() => true);
+      shown = list.slice(0, RUNS_SHOWN).map((r) => ({ at: r.first, ok: true })).reverse();
+    }
+    const streak = flags.findIndex((f) => !f) < 0 ? flags.length : flags.findIndex((f) => !f);
+    const missed = flags.findIndex((f) => f) < 0 ? flags.length : flags.findIndex((f) => f);
+    const recent = list.slice(0, RUNS_SHOWN).filter((r) => r.last > r.first);
+    const avgMs = recent.length ? Math.round(recent.reduce((n, r) => n + (r.last - r.first), 0) / recent.length) : 0;
+    return {
+      id: t.id, name: t.name, every: t.cron ? describeCron(t.cron) ?? t.cron : t.at != null ? onceWords(t.at) : "",
+      runs: shown, streak, missed, avgMs,
+    };
+  });
+}

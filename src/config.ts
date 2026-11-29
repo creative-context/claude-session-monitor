@@ -23,3 +23,6 @@ export const RUN_DIR_MS = 6 * 60 * 60 * 1000; // workflow folders older than thi
 export const CLOUD = process.env.CSM_CLOUD === "1";
 export const CLAUDE_WEB = process.env.CSM_CLAUDE_WEB || join(homedir(), "Library/Application Support/Claude/IndexedDB/https_claude.ai_0.indexeddb.blob");
 export const CLOUD_EVERY_MS = Number(process.env.CSM_CLOUD_EVERY_MS) || 10_000; // look at the cache's files at most this often
+// Tokens for Insights (src/tokens.ts): read from the transcripts only with CSM_TOKENS=1, which the
+// app sets from its Count tokens setting (off by default).
+export const TOKENS = process.env.CSM_TOKENS === "1";

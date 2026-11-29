@@ -26,6 +26,7 @@ With a few Claude Code sessions going at once, the one that needs you is easy to
 - **Answer from the card:** click one of a session's next-step answers on its card, or say your own, or allow or deny a permission, and it goes on working ([with the plugin](docs/guide.md#the-plugin)).
 - **Scheduled tasks:** when each runs next, how the last run went, and runs that never happened.
 - **Weekly usage:** how much of your plan's week you've used, whether you're on pace, and when you'd run out.
+- **Insights:** how your sessions, waits, tokens, plan and tasks went over a day, a week or a month ([guide](docs/guide.md#insights)).
 - **A real Mac app:** standard menus, Settings, keyboard navigation, VoiceOver labels and Reduce Motion.
 - **It never slows Claude down:** the hook writes one line and exits.
 

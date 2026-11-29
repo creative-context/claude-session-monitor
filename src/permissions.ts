@@ -16,6 +16,7 @@
 import { type Session, sessions, bumpView } from "./state.ts";
 import { fromPage, fromPlugin, signed } from "./keys.ts";
 import { safe } from "./server-kit.ts";
+import { noteCard } from "./stats.ts";
 
 const ms = (name: string, fallback: number) => Number(process.env[name]) || fallback; // the tests shorten them
 export const PERMIT_HOLD_MS = ms("CSM_PERMIT_HOLD_MS", 20_000); // how long the mod's request is held
@@ -207,6 +208,7 @@ async function decide(req: Request, sid: string): Promise<Response> {
   if (a.state !== "held" || !waits(sessions.get(sid))) return none(409);
   a.allow = b.allow;
   a.state = "sending";
+  noteCard(sid, now); // for Insights: decided from the card, which ends its needs-you time
   if (a.waiter) {
     const w = a.waiter;
     hand(a);

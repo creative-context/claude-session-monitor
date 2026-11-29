@@ -90,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     var settingsKeepPhrase: NSButton?
     var settingsCues: NSButton?
     var settingsCloud: NSButton?
+    var settingsTokens: NSButton?
     var statusUpdateItem: NSMenuItem!
     var needsMenuItems: [NSMenuItem] = [] // what needs you, at the top of the menu bar menu
     var needsMenuKey = ""
@@ -116,6 +117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
                                         // Cloud sessions are read only while the setting is on (off by default).
                                         var env = ["CSM_PAGE_KEY_SHA256": PageKey.store.renew()]
                                         if UserDefaults.standard.bool(forKey: "cloudSessions") { env["CSM_CLOUD"] = "1" }
+                                        // Tokens are read from the transcripts only while the setting is on (off by default).
+                                        if UserDefaults.standard.bool(forKey: "countTokens") { env["CSM_TOKENS"] = "1" }
                                         return env
                                     },
                                     replaceSameVersion: true))
@@ -262,9 +265,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
 
     // The view switch drops its words in a narrow window and keeps them as tooltips. In the
     // strip (under 300 of the page's pixels) the toolbar gives up its items, so the title bar
-    // keeps the needs-you count and the window can get that narrow; the views stay on ⌘1–⌘3
+    // keeps the needs-you count and the window can get that narrow; the views stay on ⌘1–⌘4
     // and in the View menu. They come back, on the same view, when the window widens.
-    static let viewNames = ["Last 7 Days", "All Sessions", "Scheduled"]
+    static let viewNames = ["Last 7 Days", "All Sessions", "Scheduled", "Insights"]
     func fitViewSwitch() {
         guard let window, let toolbar = window.toolbar else { return }
         let width = window.frame.width / zoom
@@ -303,7 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     func windowDidChangeBackingProperties(_ notification: Notification) { syncPageChrome() }
     // In full screen the toolbar would sit in its own gray bar above the page. It hides with
     // the menu bar instead, as in Safari, and comes down when the pointer reaches the top;
-    // the views stay on ⌘1–⌘3 and in the View menu.
+    // the views stay on ⌘1–⌘4 and in the View menu.
     func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {
         proposedOptions.union([.autoHideMenuBar, .autoHideToolbar])
     }
@@ -404,10 +407,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
             item.visibilityPriority = .low // goes to the » menu with Pinned, before the views do
             return item
         case .view:
-            // Last 7 Days, All Sessions and Scheduled, like the view switch in Mail or Finder.
+            // Last 7 Days, All Sessions, Scheduled and Insights, like the view switch in Mail or Finder.
             let seg = NSSegmentedControl(labels: Self.viewNames, trackingMode: .selectOne,
                                          target: self, action: #selector(viewChanged(_:)))
-            for (i, symbol) in ["square.grid.2x2", "clock.arrow.circlepath", "calendar.badge.clock"].enumerated() {
+            for (i, symbol) in ["square.grid.2x2", "clock.arrow.circlepath", "calendar.badge.clock", "chart.bar"].enumerated() {
                 seg.setImage(NSImage(systemSymbolName: symbol, accessibilityDescription: Self.viewNames[i]), forSegment: i)
                 seg.setImageScaling(.scaleProportionallyDown, forSegment: i)
             }
@@ -694,8 +697,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
 
     // MARK: views and search
 
-    // The page's names for the three views, in the switch's order.
-    let views = ["week", "history", "scheduled"]
+    // The page's names for the four views, in the switch's order.
+    let views = ["week", "history", "scheduled", "insights"]
 
     @objc func viewChanged(_ sender: NSSegmentedControl) {
         callPage("csm.setView", views[max(0, min(views.count - 1, sender.selectedSegment))])
@@ -742,6 +745,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     @objc func showScheduled() {
         viewSwitch?.selectedSegment = 2
         callPage("csm.setView", "scheduled")
+    }
+
+    @objc func showInsights() {
+        viewSwitch?.selectedSegment = 3
+        callPage("csm.setView", "insights")
     }
 
     @objc func focusSearch() {
@@ -952,6 +960,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
             item("Last 7 Days", #selector(showWeek), "1"),
             item("All Sessions", #selector(showHistory), "2"),
             item("Scheduled", #selector(showScheduled), "3"),
+            item("Insights", #selector(showInsights), "4"),
             .separator(),
             item("Actual Size", #selector(actualSize), "0"),
             item("Zoom In", #selector(zoomIn), "="),
@@ -1281,6 +1290,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         let cloudNote = label("From the Claude app's cache: they change when the Claude app refreshes them.")
         cloudNote.textColor = .secondaryLabelColor
         cloudNote.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        let tokens = NSButton(checkboxWithTitle: "Count tokens", target: self, action: #selector(toggleTokens))
+        let tokensNote = label("For Insights: reads each reply's token counts and model from your transcripts, nothing else.")
+        tokensNote.textColor = .secondaryLabelColor
+        tokensNote.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         let grid = NSGridView(views: [
             [label("Alerts:"), sound],
             [label("Startup:"), login],
@@ -1289,6 +1302,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
             [label("Updates:"), updates],
             [label("Cloud:"), cloud],
             [label(""), cloudNote],
+            [label("Insights:"), tokens],
+            [label(""), tokensNote],
         ] + phraseRows + [
             [label(""), keep],
             [label(""), phraseNote],
@@ -1325,6 +1340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         settingsKeepPhrase = keep
         settingsCues = cues
         settingsCloud = cloud
+        settingsTokens = tokens
     }
 
     func refreshSettings() {
@@ -1343,6 +1359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         settingsKeepPhrase?.state = defaults.bool(forKey: "keepSendPhrase") ? .on : .off
         settingsCues?.state = (defaults.object(forKey: "dictationSounds") as? Bool ?? true) ? .on : .off
         settingsCloud?.state = defaults.bool(forKey: "cloudSessions") ? .on : .off
+        settingsTokens?.state = defaults.bool(forKey: "countTokens") ? .on : .off
         settingsWindow?.setContentSize(settingsWindow?.contentView?.fittingSize ?? .zero)
     }
 
@@ -1500,6 +1517,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         defaults.set(!defaults.bool(forKey: "cloudSessions"), forKey: "cloudSessions")
         refreshSettings()
         ShellLog.write("cloud sessions \(defaults.bool(forKey: "cloudSessions") ? "on" : "off"): restarting the server")
+        keeper.process?.terminate()
+    }
+
+    // Count tokens: the server reads them only when started with CSM_TOKENS=1, so a change restarts
+    // it the same way as cloud sessions.
+    @objc func toggleTokens() {
+        defaults.set(!defaults.bool(forKey: "countTokens"), forKey: "countTokens")
+        refreshSettings()
+        ShellLog.write("count tokens \(defaults.bool(forKey: "countTokens") ? "on" : "off"): restarting the server")
         keeper.process?.terminate()
     }
 

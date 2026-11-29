@@ -10,6 +10,7 @@ import { hydrate } from "./session.ts";
 import { closingContext } from "./turns.ts";
 import { db, refreshSearch, rowOf } from "./db.ts";
 import { readTasks } from "./tasks.ts";
+import { moveTurn } from "./stats.ts";
 
 // Where a session's transcript lives: ~/.claude/projects/<folder>/<sid>.jsonl.
 const transcripts = new Map<string, string>();
@@ -105,6 +106,7 @@ export function applyAppAsk(s: Session) {
   if (a.text && s.recap && !s.ask) {
     if (s.outcome === "asks" && s.askText === a.text) {
       s.outcome = "done";
+      moveTurn(s, "asks", "done");
       s.askText = undefined;
       s.relayed = undefined;
       bump(s);
@@ -113,6 +115,7 @@ export function applyAppAsk(s: Session) {
   }
   if (a.text && s.outcome === "done") {
     s.outcome = "asks";
+    moveTurn(s, "done", "asks");
     s.askText = a.text;
     // It passes on a linked session's question when the closing says that session waits
     // for you and the note names it, or the note itself says it waits there ("Answer
@@ -129,6 +132,7 @@ export function applyAppAsk(s: Session) {
   } else if (!a.text && s.outcome === "asks" && !s.ask && !(s.askText ?? "").includes("?")) {
     // The app read the whole turn as done; a request without a question mark was a guess.
     s.outcome = "done";
+    moveTurn(s, "asks", "done");
     s.askText = undefined;
     bump(s);
   }
