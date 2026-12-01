@@ -47,6 +47,7 @@ export type Session = {
   last: number; // last event, from Claude or a subagent
   lastMain: number; // last event from the main agent
   lastPrompt?: number; // when it last got a message (yours, or another session's)
+  workFrom?: number; // when it last started working, in memory only: an app note older than this is of an earlier turn
   relays?: string[]; // sessions its closing message says are waiting for you (Claude Code IDs)
   relaysAhead?: boolean; // its closing says a session it starts will ask you, naming none
   relayed?: string[]; // the ones whose question it asks you now
@@ -82,7 +83,7 @@ export type Session = {
   fast?: boolean; // its last reply ran in fast mode, as the transcript says (usage.speed)
   appCwd?: string; // the folder the app opened the session in; needed to reopen it
   task?: string; // the scheduled task this session is a run of
-  appAsk?: { text: string; edge: number }; // what the Claude app says its last turn needs from you ("" = nothing)
+  appAsk?: { text: string; edge: number; seen?: boolean }; // what the Claude app says its last turn needs from you ("" = nothing), and whether you opened it since
   reminders?: Reminder[]; // what it set to wake itself up: a /loop wakeup or a cron job
   made?: { id: string; t: number }[]; // scheduled tasks of the Claude app it set up, as asked
   commands?: Command[]; // commands it moved to the background that haven't said they finished

@@ -1,4 +1,4 @@
-/* mac-app-design 0.19.0 (tokens.css). Vendored: don't edit here. Change it in the design repo and vendor again. */
+/* mac-app-design 0.20.0 (tokens.css). Vendored: don't edit here. Change it in the design repo and vendor again. */
 /* Tokens: colors, type, space, shape and motion for the family's Mac apps.
    Dark only. Names stay as they came, so nothing renames; the --csm-* names are the
    family's own, kept from the first app. */
@@ -43,6 +43,9 @@
      4.4:1 or more on its card and hover), its words (6.5:1 on its card, 5.8:1 on its hover) and
      a small tag's fill. */
   --color-mark-working: #7794F8;
+  /* The step a working plan is on: a softly lighter blue than a done step's mark, so its pulse
+     (step-wide) never reads as done: 1.42:1 brighter at its peak, 2.99:1 from its low to its peak on the card. */
+  --color-mark-working-now: #A0B5FC;
   --color-text-working: #96AFFE;
   --color-working-muted: #7794F824;
   /* State, by meaning: warning (orange: missed, a week running hot), done (success), error.
@@ -136,6 +139,7 @@
   --viz-track: #FFFFFF0D;
   --viz-track-strong: #FFFFFF1C;
   --viz-now: var(--color-text-accent);
+  --viz-now-live: #CCCCFF;      /* the step a live plan is on: a softly lighter accent, so its breath never reads as done (1.41:1 over a done step at its peak) */
   --viz-done: var(--color-success);
   --turn-you: #E6E6E8;         /* neutral: orange stays for "needs you", a state, not whose it is */
   --turn-claude: #8B8BFF;

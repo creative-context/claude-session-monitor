@@ -62,7 +62,7 @@ claude plugin uninstall session-monitor@claude-session-monitor
 
 ## A card's parts
 
-![Three demo cards with each part named. One needs you, with its state, model, effort, ultracode and advisor tags, time, pin, title, question, answers and mic, and the mic's drawer open under it. One is working, with the tool it's using, its plan step and its plan progress. One is done, with its folder, side sessions and a scheduled task it created](card-anatomy.png)
+![Three demo cards with each part named. One needs you, with its state, model, fast mode, effort, ultracode and advisor tags, time, pin, title, question, answers, write button and mic, and the mic's drawer open under it. One is working, with the tool it's using, its plan step and its plan progress. One is done, with its folder, side sessions and a scheduled task it created](card-anatomy.png)
 
 A card has the same parts in every state, and shows only some of them at a time.
 
@@ -127,7 +127,7 @@ The model and its tags show beside the time, as the Claude app sets them. Fast f
 
 | State | Color | When |
 |---|---|---|
-| Needs you | Amber card, black words | It's blocked on a permission, a question, a plan approval or input. Or it asked something in the Claude app's own dialog or card and you haven't answered: to take over your screen, use your apps or guide you on screen, whether to start a new session, to change a setting or a session's permissions, or to open a folder. Or its turn ended asking you something, with a closing question, a request without a question mark ("let me know which one") or the Claude app's own summary saying you need to act. Courtesy closings like "anything else?" don't count. After a day, a question no longer counts and the card turns dark |
+| Needs you | Amber card, black words | It's blocked on a permission, a question, a plan approval or input. Or it asked something in the Claude app's own dialog or card and you haven't answered: to take over your screen, use your apps or guide you on screen, whether to start a new session, to change a setting or a session's permissions, or to open a folder. Or its turn ended asking you something, with a closing question, a request without a question mark ("let me know which one") or the Claude app's own summary saying you need to act. Courtesy closings like "anything else?" don't count. A question the Claude app still marks as waiting on you, as the dot beside it in the app's sidebar does, needs you until you answer it, open the session in the app or archive it, past a day and after the app closes the session's process, while the session is in Last 7 Days. Any other question no longer counts after a day, and the card turns dark |
 | Error | Crimson tint | An API error ended the turn, such as a server error or a usage limit. It counts for a day |
 | Working | Blue tint | Thinking or using a tool |
 | Agents working | Blue tint | Its turn ended, but subagents or a workflow are still running |

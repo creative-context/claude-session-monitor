@@ -1,4 +1,4 @@
-/* mac-app-design 0.19.0 (dataviz.css). Vendored: don't edit here. Change it in the design repo and vendor again. */
+/* mac-app-design 0.20.0 (dataviz.css). Vendored: don't edit here. Change it in the design repo and vendor again. */
 /* Data viz: figures, meters, progress and charts, in the family's quiet way.
    Rules: one quiet fill; color only for state (on pace, ahead, near the limit, whose turn);
    thin marks with round ends and gaps of the surface between them; text in text colors,
@@ -38,7 +38,7 @@
 .segs > span { flex: 1; height: 4px; border-radius: 2px; background: var(--color-overlay-pressed); }
 .segs > .on { background: var(--viz-now); }
 .segs > .now { background: color-mix(in srgb, var(--viz-now) 45%, transparent); }
-.segs.live > .now { background: var(--viz-now); animation: step 2.4s ease-in-out infinite; }
+.segs.live > .now { background: var(--viz-now-live); animation: step-wide 2.4s ease-in-out infinite; } /* lighter than a done step, moving or still */
 .segs > .d { background: var(--viz-done); }
 .segs > .y { background: var(--turn-you); }
 .segs > .c { background: var(--turn-claude); }

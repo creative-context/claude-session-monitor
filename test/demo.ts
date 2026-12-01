@@ -510,7 +510,8 @@ if (GIF) {
 }
 
 // --anatomy: keep three cards, each showing parts the others can't (answers take the foot's
-// place, and so does a plan's bar): the release notes need you, with every chip and a pin; the
+// place, and so does a plan's bar): the release notes need you, with every chip (their last
+// reply ran in fast mode) and a pin; the
 // checkout fix works through its plan; and a session of its own, done, that started a side
 // session and set up a task, so its foot has a folder, the side session and the task.
 if (ANATOMY) {
@@ -518,6 +519,8 @@ if (ANATOMY) {
   const plan = finished("Plan the checkout cleanup", cwd, now - 6 * MIN, "Split the cleanup into three steps. The first one runs tonight.");
   ev(plan, now - 7 * MIN, { ev: "PostToolUse", tool: "mcp__scheduled-tasks__create_scheduled_task", x: { task: "nightly-run" }, cwd });
   task("nightly-run", "Nightly run", "0 2 * * *", cwd, { created: now - 7 * MIN });
+  // A reply with no text, so how their turn ended reads the same.
+  rows(join(dir, `${releaseRun}.jsonl`), [{ type: "assistant", message: { model: "claude-opus-5-5", usage: { speed: "fast" }, content: [] } }]);
   const keep = new Set([releaseRun, checkout, plan]);
   const lines = readFileSync(log, "utf8").split("\n").filter((l) => l && keep.has(JSON.parse(l).sid));
   writeFileSync(log, lines.join("\n") + "\n");

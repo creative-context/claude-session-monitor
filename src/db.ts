@@ -347,7 +347,8 @@ export function history(q: string, limit: number, offset: number, pinnedOnly = f
       cwd: r.app_cwd ?? r.cwd ?? "",
       first: r.first_at,
       last: r.last_at,
-      status: r.status === "done" ? (r.outcome ?? "done") : r.status,
+      // A closed session whose question the Claude app still marks shows it, as on its card.
+      status: r.status === "done" || (r.status === "ended" && r.outcome === "asks" && rowNeedsYou(r, now)) ? (r.outcome ?? "done") : r.status,
       needsYou: rowNeedsYou(r, now),
       recap: r.recap ?? undefined,
       ask: r.ask ?? undefined,

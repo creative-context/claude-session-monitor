@@ -6,7 +6,7 @@ import { classifyClosing, type Other } from "../closing.ts";
 import { type Session, sessions, bump, localToCli, appTitles } from "./state.ts";
 import { fastOf, modelOf, setStatus } from "./session.ts";
 import { readRange } from "./log.ts";
-import { APP_SUMMARY_WAIT_MS, applyAppAsk, hasAppFile, relativesOf } from "./desktop.ts";
+import { APP_SUMMARY_WAIT_MS, appWaits, applyAppAsk, hasAppFile, relativesOf } from "./desktop.ts";
 import { activeAgents, scanCommands } from "./agents.ts";
 import { pendingReminders } from "./tasks.ts";
 import { noteTurn } from "./stats.ts";
@@ -25,6 +25,8 @@ export function isAlive(pid: number): boolean {
   }
 }
 
+const CLOSED_MID = "Closed in the middle of a turn"; // the note on a session closed while it worked
+
 // Lessons from claude-glance and Vibe Notch: the hook's parent pid tells us whether
 // the session's process still exists, and we confirm once that it is Claude so a
 // recycled pid does not keep a dead session on the strip.
@@ -38,7 +40,7 @@ export function checkProcesses() {
       if (alive) s.pidChecked = s.pid;
     }
     if (!alive) {
-      if (s.status === "working" || s.status === "waiting") s.note = "Closed in the middle of a turn";
+      if (s.status === "working" || s.status === "waiting") s.note = CLOSED_MID;
       setStatus(s, "ended", now, s.last); // its time working ends at its last sign of life
       s.reminders = undefined; // they lived in its process
       bump(s);
@@ -185,6 +187,15 @@ export function classifyTurn(s: Session) {
   try {
     scanCommands(s); // now, so a command that ended during the turn doesn't show for a moment
   } catch {}
+  readVerdict(s, last, closing);
+  // Once per turn, for Insights: how it ended (stopped: the transcript says you stopped it).
+  noteTurn(s, last.kind === "interrupted" ? "stopped" : s.outcome!, s.since, `${last.code ?? ""} ${s.errorText ?? ""}`);
+  bump(s);
+  applyAppAsk(s); // the app's summary may already be in
+}
+
+// How the turn ended, from its closing and its next-step box.
+function readVerdict(s: Session, last: LastTurn, closing: ReturnType<typeof classifyClosing> | undefined) {
   s.relays = closing?.relays;
   // Only when the turn asks nothing of its own: the question then came from the app's note.
   s.relaysAhead = (!s.ask && !closing?.ask && closing?.ahead) || undefined;
@@ -201,16 +212,25 @@ export function classifyTurn(s: Session) {
   } else {
     s.outcome = "done";
   }
-  // Once per turn, for Insights: how it ended (stopped: the transcript says you stopped it).
-  noteTurn(s, last.kind === "interrupted" ? "stopped" : s.outcome, s.since, `${last.code ?? ""} ${s.errorText ?? ""}`);
+}
+
+// A closed session whose turn was never read (it closed within a second of the turn's end,
+// or before closed sessions kept how their turn ended) while the Claude app's note says that
+// turn needs you: read it now as at the turn's end, so the note can tell the question from a
+// relay or the next-step box's word. Its turn was counted then, so it isn't counted again.
+export function classifyEnded(s: Session) {
+  const last: LastTurn = s.tp && existsSync(s.tp) ? readLastTurn(s.tp) : { kind: "none" };
+  readVerdict(s, last, last.kind === "text" ? classifyClosing(last.text!, ...closingContext(s)) : undefined);
+  s.classified = true;
   bump(s);
-  applyAppAsk(s); // the app's summary may already be in
+  applyAppAsk(s);
 }
 
 export function checkTurns() {
   const now = Date.now();
   for (const s of sessions.values()) {
     if (s.status === "done" && !s.classified && now - s.since >= 800) classifyTurn(s);
+    else if (s.status === "ended" && !s.classified && appWaits(s) && s.note !== CLOSED_MID && !s.archived) classifyEnded(s);
   }
 }
 

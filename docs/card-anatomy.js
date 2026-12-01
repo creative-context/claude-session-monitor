@@ -32,9 +32,10 @@
   const PARTS = [
     { card: "asks", at: ".top > .tag", name: "State", words: "Needs you, Working or Done", side: "left" },
     { card: "asks", at: ".meta .mdl", name: "Model", words: "", side: "up-left" },
+    { card: "asks", at: ".meta .fast", name: "Fast mode", words: "Its last reply ran in fast mode", side: "up-left" },
     { card: "asks", at: ".meta .eff", name: "Effort", words: "Low, Medium, High, Extra or Max", side: "up-left" },
     { card: "asks", at: ".meta .uc", name: "Ultracode", words: "Shows when ultracode is on", side: "up-right" },
-    { card: "asks", at: ".meta .advr", name: "Advisor", words: "The advisor's model, F for Fable", side: "up-right" },
+    { card: "asks", at: ".meta .advr", name: "Advisor", words: "The initial of its advisor's model", side: "up-right" },
     { card: "asks", at: TIME, name: "Time", words: "Minutes it has been waiting", side: "up-right" },
     { card: "asks", at: ".pin-b", name: "Pin", words: "Keeps the session near the top", side: "right" },
     { card: "asks", at: TEXT(".title"), name: "Title", words: "", side: "left" },

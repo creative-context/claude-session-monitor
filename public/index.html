@@ -257,8 +257,9 @@
   .bar .segs span { flex: 1; height: 4px; border-radius: 2px; background: var(--color-fill); }
   .bar .segs span.on { background: var(--color-mark-working); }
   .bar .segs span.now { background: color-mix(in srgb, var(--color-mark-working) 45%, transparent); }
-  /* The step in progress breathes while the session works, in step with its spinner. */
-  .card.working .bar .segs span.now { background: var(--color-mark-working); animation: step 2.4s ease-in-out infinite; }
+  /* The step in progress breathes while the session works, in step with its spinner, in a
+     lighter blue than a done step, so it never reads as done, moving or still. */
+  .card.working .bar .segs span.now { background: var(--color-mark-working-now); animation: step-wide 2.4s ease-in-out infinite; }
   /* On an amber card, in its own ink, as its task runs are: done steps black, the one it's on
      a lighter black, the rest a faint black track (the white track vanished on amber and the
      mark read as gray). */

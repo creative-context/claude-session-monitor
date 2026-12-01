@@ -2515,6 +2515,22 @@ try {
       ok(errors.length === 0, `insights, in the app: nothing errors (${errors.join(" | ").slice(0, 200)})`);
       await page.close();
     }
+    // A working card's plan: the step it's on breathes in a lighter blue than a done step, at
+    // the same height, so it never reads as done; under Reduce Motion it rests in that blue.
+    for (const still of [false, true]) {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, reducedMotion: still ? "reduce" : "no-preference" });
+      await page.goto(base + "/");
+      await page.waitForSelector("#week .card.working .bar .segs span.now");
+      const m = await page.evaluate(() => {
+        const segs = document.querySelector("#week .card.working .bar .segs")!;
+        const st = (sel: string) => { const cs = getComputedStyle(segs.querySelector(sel)!); return { bg: cs.backgroundColor, h: cs.height, anim: cs.animationName }; };
+        return { on: st("span.on"), now: st("span.now") };
+      });
+      const tag = still ? "plan bar, Reduce Motion" : "plan bar";
+      ok(m.now.bg === "rgb(160, 181, 252)" && m.now.bg !== m.on.bg && m.now.h === m.on.h, `${tag}: the step it's on is a lighter blue than a done step, at the same height (${JSON.stringify(m)})`);
+      ok(m.now.anim === (still ? "none" : "step-wide"), `${tag}: it ${still ? "rests" : "breathes"} (${m.now.anim})`);
+      await page.close();
+    }
     // Reduce Motion: the entrance and a range change only fade.
     {
       const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce" });

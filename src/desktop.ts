@@ -39,16 +39,24 @@ export function readDesktopSoon() {
 
 // The Claude app sums up each finished turn (postTurnSummary). When that summary is of the
 // session's latest message and names something you need to do (needs_action), the turn
-// asks you, even with no question in it. Only that one line is read.
-export function appAskOf(j: any): { text: string; edge: number } | undefined {
+// asks you, even with no question in it. Complete or ready for your review with nothing
+// named, nothing waits on you. Only that one line is read, and whether you've opened the
+// session in the app since the turn ended (its sidebar dot goes then).
+export function appAskOf(j: any): { text: string; edge: number; seen?: boolean } | undefined {
   const p = j?.postTurnSummary;
   if (!p || typeof p !== "object") return undefined;
   if (!p.summarizes_uuid || p.summarizes_uuid !== j.lastAssistantUuid) return undefined; // about an older turn
   const edge = typeof j.lastTurnEdgeAt === "number" ? j.lastTurnEdgeAt : typeof j.lastActivityAt === "number" ? j.lastActivityAt : 0;
   const needs = typeof p.needs_action === "string" ? p.needs_action.trim().replace(/\s+/g, " ").slice(0, 200) : "";
-  if (needs) return { text: needs, edge };
-  return p.status_category === "completed" ? { text: "", edge } : undefined; // done, nothing for you
+  if (needs) return { text: needs, edge, ...(typeof j.lastFocusedAt === "number" && j.lastFocusedAt > edge ? { seen: true } : {}) };
+  return p.status_category === "completed" || p.status_category === "review_ready" ? { text: "", edge } : undefined; // done, nothing for you
 }
+
+// The Claude app still marks the session's latest turn as waiting on you, as its sidebar's dot
+// does: its note on that turn names something for you (appAskOf), and you haven't opened the
+// session since. A question it marks so keeps needing you past a day, and after the app closes
+// the session's process (src/snapshot.ts), while the session is in Last 7 Days.
+export const appWaits = (s: Session) => Boolean(s.appAsk?.text) && !s.appAsk?.seen;
 
 // A turn we read as done that the app says needs you: it asks you, with the app's words.
 // The app's note names another session in brackets ("Give the OK to [Billing] in …"): what
@@ -97,8 +105,14 @@ const OPEN_NOTE = /^(paste|send|share|drop|upload)( me| us| it)? (the next|your 
 
 export function applyAppAsk(s: Session) {
   const a = s.appAsk;
-  if (!a || s.status !== "done" || !s.classified) return;
-  if (a.edge < s.since - 10_000) return; // the summary is of an earlier turn
+  // A closed session keeps how its last turn ended (src/session.ts setStatus), and the note can
+  // still turn it: the app closes a quiet session's process, and its question waits there.
+  if (!a || (s.status !== "done" && s.status !== "ended") || !s.classified) return;
+  // The note is of an earlier turn when the session started working again after it. Not by its
+  // turn's end: a subagent that ends after the turn moves the session's time on, and so does a
+  // restart, which starts from its last event. Read since the restart, it's of its latest
+  // message (appAskOf).
+  if (s.workFrom != null && a.edge < s.workFrom) return;
   if (a.text && (pointsElsewhere(s, a.text) || OPEN_NOTE.test(a.text))) return;
   // The session closed with its next-step box and asked nothing in it: by its own word
   // nothing waits on you, and the app's note doesn't overrule that. A card the note already
@@ -160,7 +174,7 @@ export function relativesOf(sid: string) {
 export type AppFile = {
   local: string; cli: string; from?: string; title?: string; archived?: boolean; model?: string; cwd?: string;
   effort?: string; ultra?: boolean; // the effort level picked for it, and whether ultracode is on
-  created?: number; last?: number; task?: string; ask?: { text: string; edge: number };
+  created?: number; last?: number; task?: string; ask?: { text: string; edge: number; seen?: boolean };
 };
 export function parseAppFile(text: string, name: string): AppFile | undefined {
   const j = JSON.parse(text);
@@ -344,6 +358,13 @@ export function readDesktopSessions() {
       s.task = d.task;
       bump(s);
     }
+  }
+  // A session whose file the app no longer has: its note is gone with it, so a question only
+  // the note kept (a closed session's, src/snapshot.ts) no longer waits.
+  for (const s of sessions.values()) {
+    if (!s.appAsk || byCli.has(s.sid)) continue;
+    s.appAsk = undefined;
+    bump(s);
   }
   // Only the rows that changed since the last pass, so a quiet Mac writes nothing.
   const sigs = new Map(fromApp.map((s) => [s.sid, JSON.stringify(rowOf(s))]));

@@ -341,6 +341,57 @@ for (const [n, cat, action, about] of [
     postTurnSummary: { status_category: cat, status_detail: "Some detail", needs_action: action, summarizes_uuid: about },
   }));
 }
+const stop611 = Date.now() - 0.3 * HOUR; // 611's turn end, for its note after the restart
+// 600–610. The app's note and how long a question waits. 600: a request without a question
+// mark that only says what a new item will wait for, in a turn the app read as ready for your
+// review: done. 601: a real question the app read so all the same: it still asks. 602: a
+// question the app still marks, a day and a half old: it still needs you. 603: the same, but
+// you opened the session in the app since: a day on, it no longer does. 604: the app closed its
+// process minutes after a question it still marks: it still asks. 605: one closed after a turn
+// the app read as complete stays closed. 606: a terminal session closed after its question
+// stays closed. 607: like 604, archived. 608: closed, passing on 609's question, which 609
+// shows: once, in 609. 610: its process closes while the server watches (below).
+{
+  const at = (h: number) => Date.now() - h * HOUR;
+  const turn = (n: number, close: string, stop: number, end?: number) => {
+    const tp = transcript(`t${n}.jsonl`, [{ type: "user", message: { content: "Tidy the list" } }, said(close)]);
+    ev(id(n), { ev: "UserPromptSubmit", prompt: "Tidy the list", tp, t: stop - 60_000 });
+    ev(id(n), { ev: "Stop", tp, t: stop });
+    if (end) ev(id(n), { ev: "SessionEnd", tp, t: end });
+  };
+  const app = (n: number, stop: number, cat: string, action: string, more: Record<string, unknown> = {}) =>
+    writeFileSync(join(appDir, `local_note${n}.json`), JSON.stringify({
+      sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `Shelf ${n}`, originCwd: "/tmp/demo", createdAt: stop - 60_000,
+      lastActivityAt: stop, lastTurnEdgeAt: stop, lastFocusedAt: stop - 30_000, lastAssistantUuid: "u-last",
+      postTurnSummary: { status_category: cat, status_detail: "Some detail", needs_action: action, summarizes_uuid: "u-last" }, ...more,
+    }));
+  turn(600, "Listo, lo puse en la lista del jueves. Ese punto espera tu visto bueno antes de arrancar; ese día armo la tabla.", at(0.5));
+  app(600, at(0.5), "review_ready", "");
+  turn(601, "Ya quedó el borrador. ¿Le cambio el título?", at(0.5));
+  app(601, at(0.5), "review_ready", "");
+  turn(602, "Listo, quedó arreglado.", at(36));
+  app(602, at(36), "blocked", "Pick the paint for the garden fence");
+  turn(603, "Listo, quedó arreglado.", at(36));
+  app(603, at(36), "blocked", "Pick the paint for the garden fence", { lastFocusedAt: at(35) });
+  turn(604, "Listo, quedó arreglado.", at(2), at(2) + 3 * 60_000);
+  app(604, at(2), "blocked", "Choose the tagline for the banner");
+  turn(605, "Ya quedó. ¿Lo subo?", at(2), at(2) + 3 * 60_000);
+  app(605, at(2), "completed", "");
+  turn(606, "Ya quedó. ¿Lo subo?", at(2), at(2) + 3 * 60_000);
+  turn(607, "Listo, quedó arreglado.", at(2), at(2) + 3 * 60_000);
+  app(607, at(2), "blocked", "Choose the tagline for the banner", { isArchived: true });
+  turn(609, "Two ways to start. Which one do you want first?", at(1));
+  app(609, at(1), "blocked", "Choose which way to start");
+  turn(608, `The layout session is waiting for you to pick where to start: [Shelf 609](#local_${id(609)}).`, at(0.9), at(0.9) + 60_000);
+  app(608, at(0.9), "blocked", "choose which to start with");
+  turn(610, "Listo, quedó arreglado.", at(0.2));
+  app(610, at(0.2), "blocked", "Approve the new layout");
+  // 611: like 600, with a tool line 20 s after its turn ended and no note from the app until
+  // after the restart, which starts the session's time from its last line (below).
+  turn(611, "Ya lo dejé en tu lista. Ese punto espera tu visto bueno antes de arrancar.", stop611);
+  ev(id(611), { ev: "PostToolUse", tool: "Read", t: stop611 + 20_000 });
+}
+
 // 57. A closing message that asks you on behalf of a session it links to; that session
 // gets a message afterwards (you answered there), so 57 no longer needs you. 59 links one
 // that got nothing since, so it still asks. 68: the questions are in a list whose lead-in
@@ -1106,6 +1157,7 @@ try {
   ev(id(4), { ev: "PostToolUse", tool: "Bash", t: Date.now() });
   // New prompt clears the old recap
   ev(id(5), { ev: "UserPromptSubmit", prompt: "Something else", t: Date.now() });
+  ev(id(610), { ev: "SessionEnd", t: Date.now() }); // the app closes its process: its question stays
   // The workflow agent reports its result; the background agent stops
   appendFileSync(join(runDir, "journal.jsonl"), JSON.stringify({ type: "result", agentId: "aaa1", result: "ok" }) + "\n");
   ev(id(0), { ev: "SubagentStop", agent: "bbb2", tp: tp0, t: Date.now() });
@@ -1115,6 +1167,8 @@ try {
   check("4 approving resumes work", find(s, 4)?.status === "working", find(s, 4));
 
   check("5 new prompt clears recap and ask", find(s, 5)?.status === "working" && !find(s, 5)?.ask && !find(s, 5)?.recap, find(s, 5));
+  check("610 a question the app still marks stays when the app closes the process, with no answering from the card",
+    find(s, 610)?.status === "asks" && find(s, 610)?.needsYou === true && find(s, 610)?.ask === "Approve the new layout" && !find(s, 610)?.canSay && !find(s, 610)?.canAnswer, find(s, 610));
 
   // The interrupt check needs 8 s of quiet
   await Bun.sleep(10_000);
@@ -1188,6 +1242,21 @@ try {
   check("40 a summary of an earlier turn doesn't count", find(s, 40)?.status === "done", find(s, 40));
   check("41 a completed turn stays done", find(s, 41)?.status === "done", find(s, 41));
   check("42 a request without a question mark the app read as done is done", find(s, 42)?.status === "done", find(s, 42));
+  check("611 before the app's note, its request reads as asking you", find(s, 611)?.status === "asks", find(s, 611));
+  check("600 a request without a question mark in a turn the app read as ready for review is done", find(s, 600)?.status === "done" && !find(s, 600)?.needsYou, find(s, 600));
+  check("601 a real question in a turn the app read as ready for review still asks", find(s, 601)?.status === "asks" && find(s, 601)?.needsYou === true, find(s, 601));
+  check("602 a question the app still marks needs you past a day", find(s, 602)?.status === "asks" && find(s, 602)?.needsYou === true && find(s, 602)?.ask === "Pick the paint for the garden fence", find(s, 602));
+  check("603 one you opened in the app since stops needing you after a day", find(s, 603)?.status === "asks" && find(s, 603)?.needsYou === false, find(s, 603));
+  check("604 a closed session's question the app still marks asks you, with no answering from the card",
+    find(s, 604)?.status === "asks" && find(s, 604)?.needsYou === true && find(s, 604)?.ask === "Choose the tagline for the banner" && !find(s, 604)?.canSay && !find(s, 604)?.canAnswer, find(s, 604));
+  check("605 a closed session the app read as complete stays closed", find(s, 605)?.status === "ended" && !find(s, 605)?.needsYou, find(s, 605));
+  check("606 a terminal session closed after its question stays closed", find(s, 606)?.status === "ended" && !find(s, 606)?.needsYou, find(s, 606));
+  check("607 an archived one doesn't need you", !find(s, 607)?.needsYou, find(s, 607));
+  check("608 a closed session passing on 609's question shows it once, in 609",
+    find(s, 608)?.status === "ended" && !find(s, 608)?.needsYou && find(s, 609)?.status === "asks" && find(s, 609)?.needsYou === true, [find(s, 608), find(s, 609)]);
+  const h604 = (await history("Shelf 604")).sessions?.find((x: any) => x.sid === id(604));
+  check("604 needs you in the menu bar's list and in All Sessions too",
+    snap.attention.some((a: any) => a.sid === id(604)) && h604?.status === "asks" && h604?.needsYou === true, [h604?.status, h604?.needsYou]);
   check("44 a side session names the session it came from", find(s, 44)?.from?.sid === id(43) && find(s, 44)?.from?.title === "Pricing page 43", find(s, 44)?.from);
   check("43 the session it came from lists its side session", find(s, 43)?.sides?.length === 1 && find(s, 43)?.sides?.[0]?.sid === id(44), find(s, 43)?.sides);
   check("45 a side session of a session the app no longer has shows no link", !find(s, 45)?.from && !find(s, 45)?.sides, find(s, 45));
@@ -1596,6 +1665,13 @@ try {
   const keyBefore = await readPluginKey(dir);
   server.kill();
   await server.exited;
+  // The app writes 611's note while the server is down: the next one reads it at its start, with
+  // the session's time at its last line, 20 s after its turn.
+  writeFileSync(join(appDir, `local_${id(611)}.json`), JSON.stringify({
+    sessionId: `local_${id(611)}`, cliSessionId: id(611), title: "Shelf 611", originCwd: "/tmp/demo", createdAt: stop611 - 60_000,
+    lastActivityAt: stop611, lastTurnEdgeAt: stop611, lastAssistantUuid: "u-last",
+    postTurnSummary: { status_category: "review_ready", status_detail: "Some detail", needs_action: "", summarizes_uuid: "u-last" },
+  }));
   {
     // What a permission asks lives in memory only: in no file of the server's folder, and in nothing it printed.
     const files = readdirSync(dir).filter((f) => f.startsWith("sessions.db") || f.endsWith(".log") || f.endsWith(".jsonl"));
@@ -1646,6 +1722,11 @@ try {
   }
   check("pin: after a restart, the pins are still there", find(s, 5)?.pinned === true && !find(s, 13)?.pinned && JSON.stringify([...(snap.pins ?? [])].sort()) === JSON.stringify([id(5), id(991)]), snap.pins);
   check("after a restart, the question is still there", find(s, 15)?.status === "asks" && /me falta saber/.test(find(s, 15)?.ask ?? ""), find(s, 15));
+  check("611 a note that comes after a restart applies, though a line after the turn moved the session's time on",
+    find(s, 611)?.status === "done" && !find(s, 611)?.needsYou, find(s, 611));
+  check("after a restart, the questions the app still marks are still there, and 600 is still done",
+    [602, 604, 610].every((n) => find(s, n)?.status === "asks" && find(s, n)?.needsYou === true) && find(s, 600)?.status === "done" && find(s, 603)?.needsYou === false,
+    [602, 604, 610, 600, 603].map((n) => [n, find(s, n)?.status, find(s, n)?.needsYou]));
   check("19 after a restart, the run still knows its task", (await history("Weekday digest")).sessions.find((x: any) => x.sid === id(19))?.task === "t-digest");
   check("28 after a restart, the wakeup is still there", find(s, 28)?.reminder?.at === later, find(s, 28)?.reminder);
   check("33 after a restart, All Sessions still knows the tasks it set up",

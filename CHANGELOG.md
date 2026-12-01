@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.1
+
+- A question the Claude app still marks as waiting on you keeps needing you after a day, and after the app closes the session's process, until you answer it, open the session in the app or archive it, like the app's own sidebar dot. Before, it stopped after a day, and a session the app had closed took its question with it. It stays while the session is in Last 7 Days.
+- A turn the Claude app reads as ready for your review, with nothing for you to do, is done, as one it reads as complete. Before, a closing that only said what a new to-do would wait for ("it waits for your OK before starting") read as asking you.
+- The Claude app's note on a turn counts when the app restarts too. Before, a session with any line after its turn, such as a subagent that finished later, kept its card as it was.
+- A working session's plan: the step it's on breathes in a slightly lighter blue than the steps it has done, so it never looks done, at the peak of its breath or with Reduce Motion on. Before, it rose to the same blue. Design system 0.20.0.
+
 ## 0.12.0
 
 - Insights, a fourth view (⌘4): how your sessions went over the last 24 hours, 7 days or 30 days. The time you were needed and kept them waiting, the time they worked and how many at once, output tokens and the plan's week, each but the plan's with its change from the time before it, green when it's better for you and red when it's worse (tokens in gray); activity by hour, the plan's week against the weeks before, tokens by model and by kind, turn results, eight-bar trends, time by project, sessions at once, top sessions by tokens, effort and settings, and scheduled tasks' last runs. Point at any chart for its numbers. Counting starts the day you install this version, kept by the hour on this Mac for 240 days.

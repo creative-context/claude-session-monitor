@@ -26,11 +26,15 @@ export function setStatus(s: Session, status: Status, t: number, end = t) {
   // A finished turn that starts working again, by any path (a prompt, or a background task
   // waking it with none), no longer asks: its answer buttons and a reply on its way go.
   if (s.status === "done" && status === "working") forgetAnswer(s);
+  // A finished turn's session that closes keeps how the turn ended: the Claude app closes a
+  // quiet session's process, and the question it ended with still waits there (src/snapshot.ts).
+  const keep = status === "ended" && (s.status === "done" || s.status === "ended");
+  if (status === "working" && s.status !== "working") s.workFrom = t;
   if (s.status !== status) {
     s.status = status;
     s.since = t;
   }
-  if (status !== "done") {
+  if (status !== "done" && !keep) {
     s.classified = false;
     s.outcome = s.askText = s.errorText = undefined;
   }

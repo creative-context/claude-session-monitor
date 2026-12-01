@@ -3,7 +3,7 @@
 import { basename } from "node:path";
 import { DAY_MS, WEEK_MS } from "./config.ts";
 import { type Status, type Agent, type Session, tasks, sessions, pins } from "./state.ts";
-import { relativesOf } from "./desktop.ts";
+import { appWaits, relativesOf } from "./desktop.ts";
 import { runName, activeAgents, activeCommands } from "./agents.ts";
 import { type Blocked, blockedWords, madeTasks, reminderView, taskList } from "./tasks.ts";
 import { usageView } from "./usage.ts";
@@ -18,7 +18,8 @@ export type Shown = Status | "asks" | "error";
 const ORDER: Record<Shown, number> = { waiting: 0, asks: 1, error: 2, working: 3, done: 4, idle: 5, ended: 6 };
 
 // The one rule for "needs you", so the window, the Dock badge and the menu bar agree:
-// blocked on you, or a question or an error from the last day.
+// blocked on you, or a question or an error from the last day (or older, a question the
+// Claude app still marks: sessionNeedsYou).
 export const needsYou = (shown: Shown, last: number, now: number) =>
   shown === "waiting" || ((shown === "asks" || shown === "error") && now - last < DAY_MS);
 
@@ -31,6 +32,7 @@ export function sessionNeedsYou(s: Session, shown: Shown, now: number) {
     const p = permitOf(s, now);
     if (p && (p.state === "sending" || p.state === "sent")) return false;
   }
+  if (shown === "asks" && appWaits(s)) return true; // the app still marks it: past a day too
   return needsYou(shown, s.last, now);
 }
 
@@ -38,23 +40,28 @@ export function sessionNeedsYou(s: Session, shown: Shown, now: number) {
 // question or an error stopped needing you only because a day went by.
 export function needsNow(s: Session, now: number) {
   const shown = shownStatus(s, activeAgents(s));
-  return { needs: !s.archived && sessionNeedsYou(s, shown, now), stale: (shown === "asks" || shown === "error") && now - s.last >= DAY_MS };
+  const stale = (shown === "asks" || shown === "error") && now - s.last >= DAY_MS && !(shown === "asks" && appWaits(s));
+  return { needs: !s.archived && sessionNeedsYou(s, shown, now), stale };
 }
+
+// Its turn is over and ended asking you: a closed session's question only while the app still
+// marks it, since a terminal that closed took its question with it.
+const turnAsks = (s: Session) => s.outcome === "asks" && (s.status === "done" || (s.status === "ended" && appWaits(s)));
+
+// A session asks you itself: waiting on you, or a closing that asks.
+const asksItself = (x: Session | undefined) =>
+  !!x && !x.archived && (x.status === "waiting" || turnAsks(x));
 
 // A session whose own turn ended but still has subagents or a workflow running is
 // busy: the card says so instead of "Done". A question or an error still wins.
-// A session asks you itself: waiting on you, or a closing that asks.
-const asksItself = (x: Session | undefined) =>
-  !!x && !x.archived && (x.status === "waiting" || (x.status === "done" && x.outcome === "asks"));
-
 export function shownStatus(s: Session, agents: Agent[]): Shown {
   // It passes on another session's question that the other one already shows: the
   // question is that session's, so it shows there once, not here too.
-  if (s.status === "done" && s.outcome === "asks" && s.relayed?.some((sid) => {
+  if (turnAsks(s) && s.relayed?.some((sid) => {
     const x = sessions.get(sid);
     return asksItself(x) && !x!.relayed?.includes(s.sid);
-  })) return "done";
-  if (s.status === "done" && s.outcome === "asks") return "asks";
+  })) return s.status === "done" ? "done" : "ended";
+  if (turnAsks(s)) return "asks";
   if (s.status === "done" && s.outcome === "error") return "error";
   return (s.status === "done" || s.status === "idle") && (agents.length || activeCommands(s).length) ? "working" : s.status;
 }
