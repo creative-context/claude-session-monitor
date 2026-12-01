@@ -365,9 +365,9 @@ const stop611 = Date.now() - 0.3 * HOUR; // 611's turn end, for its note after t
       lastActivityAt: stop, lastTurnEdgeAt: stop, lastFocusedAt: stop - 30_000, lastAssistantUuid: "u-last",
       postTurnSummary: { status_category: cat, status_detail: "Some detail", needs_action: action, summarizes_uuid: "u-last" }, ...more,
     }));
-  turn(600, "Listo, lo puse en la lista del jueves. Ese punto espera tu visto bueno antes de arrancar; ese día armo la tabla.", at(0.5));
+  turn(600, "Apunté el cambio de las cortinas para el sábado. Ese cambio espera tu visto bueno; mientras, mido las ventanas.", at(0.5));
   app(600, at(0.5), "review_ready", "");
-  turn(601, "Ya quedó el borrador. ¿Le cambio el título?", at(0.5));
+  turn(601, "Pinté el letrero. ¿Le agrego un borde?", at(0.5));
   app(601, at(0.5), "review_ready", "");
   turn(602, "Listo, quedó arreglado.", at(36));
   app(602, at(36), "blocked", "Pick the paint for the garden fence");
@@ -388,7 +388,7 @@ const stop611 = Date.now() - 0.3 * HOUR; // 611's turn end, for its note after t
   app(610, at(0.2), "blocked", "Approve the new layout");
   // 611: like 600, with a tool line 20 s after its turn ended and no note from the app until
   // after the restart, which starts the session's time from its last line (below).
-  turn(611, "Ya lo dejé en tu lista. Ese punto espera tu visto bueno antes de arrancar.", stop611);
+  turn(611, "Dejé las cortinas en tus notas. Ese cambio espera tu visto bueno.", stop611);
   ev(id(611), { ev: "PostToolUse", tool: "Read", t: stop611 + 20_000 });
 }
 
