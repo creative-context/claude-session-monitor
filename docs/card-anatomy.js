@@ -47,6 +47,7 @@
     { card: "working", at: ".detail .line:nth-child(1)", name: "Doing now", words: "The tool it's using", side: "left" },
     { card: "working", at: ".detail .line:nth-child(2)", name: "Plan step", words: "The current step of its plan", side: "left" },
     { card: "working", at: ".bar", name: "Plan progress", words: "One segment per step", side: "right" },
+    { card: "working", at: ".meta .pmode", name: "Permission mode", words: "When it isn't your usual one", side: "up-right" },
     { card: "done", at: ".tags .tag.name", name: "Folder", words: "The folder it runs in", side: "left" },
     { card: "done", at: ".tags .tag.rel", name: "Side sessions", words: "Sessions it started", side: "down" },
     { card: "done", at: ".tags .tag.made", name: "Scheduled task", words: "A task it created", side: "right" },
@@ -132,8 +133,8 @@
   const line = (svg, pts) => svg.append(svgEl("polyline", { class: "ln", points: pts.map((p) => p.join(",")).join(" ") }));
   const end = (svg, x, y) => svg.append(svgEl("circle", { class: "end", cx: x, cy: y, r: 2 }));
 
-  // Names left and right of the cards, joined by a line; above the first card for the parts of
-  // its top line, each up and then across, the nearest one highest so no two lines cross; and
+  // Names left and right of the cards, joined by a line; above a card for the parts of its top
+  // line, each up and then across, the nearest one highest so no two lines cross; and
   // below the last card, straight down.
   function drawLabels(found) {
     const svg = svgEl("svg", { width: W, height: 1 });
@@ -160,9 +161,9 @@
         end(svg, it.ax, it.ay);
       }
     }
-    for (const side of ["up-left", "up-right"]) {
+    for (const side of ["up-left", "up-right"]) for (const card of ORDER) {
       const left = side === "up-left";
-      const list = found.filter((p) => p.side === side).sort((a, b) => (left ? b.r.cx - a.r.cx : a.r.cx - b.r.cx));
+      const list = found.filter((p) => p.side === side && p.card === card).sort((a, b) => (left ? b.r.cx - a.r.cx : a.r.cx - b.r.cx));
       list.forEach((p, i) => {
         const el = label(p, left ? "l" : "r");
         const ly = p.c.top - 20 - (list.length - 1 - i) * 33;

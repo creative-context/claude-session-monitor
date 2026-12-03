@@ -1,8 +1,9 @@
 // What the page gets.
 
 import { basename } from "node:path";
-import { DAY_MS, WEEK_MS } from "./config.ts";
+import { DAY_MS, HANDOFF_PENDING_MS, WEEK_MS } from "./config.ts";
 import { type Status, type Agent, type Session, tasks, sessions, pins } from "./state.ts";
+import { unlinked } from "../closing.ts";
 import { appWaits, relativesOf } from "./desktop.ts";
 import { runName, activeAgents, activeCommands } from "./agents.ts";
 import { type Blocked, blockedWords, madeTasks, reminderView, taskList } from "./tasks.ts";
@@ -52,6 +53,16 @@ const turnAsks = (s: Session) => s.outcome === "asks" && (s.status === "done" ||
 const asksItself = (x: Session | undefined) =>
   !!x && !x.archived && (x.status === "waiting" || turnAsks(x));
 
+function handedOn(s: Session, now = Date.now()) {
+  const h = s.handoff;
+  const x = h && sessions.get(h.to);
+  if (!h || !x || x.archived) return false;
+  // Working: its own turn, or its turn over with subagents, a workflow or a command still running.
+  const busy = x.status === "working" || ((x.status === "done" || x.status === "idle") && (activeAgents(x).length > 0 || activeCommands(x).length > 0));
+  if (busy || asksItself(x)) return true;
+  return h.got == null && now - s.since < HANDOFF_PENDING_MS;
+}
+
 // A session whose own turn ended but still has subagents or a workflow running is
 // busy: the card says so instead of "Done". A question or an error still wins.
 export function shownStatus(s: Session, agents: Agent[]): Shown {
@@ -61,6 +72,10 @@ export function shownStatus(s: Session, agents: Agent[]): Shown {
     const x = sessions.get(sid);
     return asksItself(x) && !x!.relayed?.includes(s.sid);
   })) return s.status === "done" ? "done" : "ended";
+  // It handed your next step to another session (src/turns.ts handoffFor): the step is there
+  // while that session works on it or asks you, and while the message hasn't reached it yet,
+  // for half an hour. Once it stops without asking, the step is back here.
+  if (turnAsks(s) && handedOn(s)) return s.status === "done" ? "done" : "ended";
   if (turnAsks(s)) return "asks";
   if (s.status === "done" && s.outcome === "error") return "error";
   return (s.status === "done" || s.status === "idle") && (agents.length || activeCommands(s).length) ? "working" : s.status;
@@ -125,7 +140,7 @@ export function snapshot() {
         wait: s.wait,
         waitKind: s.waitKind,
         recap: s.recap,
-        ask: s.ask ?? s.askText,
+        ask: unlinked(s.ask ?? s.askText),
         // Its answer buttons, while it asks: a label, and the Claude app's action for one only
         // the app can do. canAnswer: its answers mod is there to take a click.
         answers: shown === "asks" && s.answers ? s.answers.map((a) => ({ label: a.label, ...(a.app ? { app: a.app } : {}) })) : undefined,
@@ -141,6 +156,7 @@ export function snapshot() {
         note: s.note,
         model: s.model,
         effort: s.effort,
+        pm: s.pm, // its permission mode, from the hook's last event (default, acceptEdits, plan, auto, bypassPermissions, dontAsk)
         ultra: s.ultra || undefined,
         fast: s.fast || undefined, // its last reply ran in fast mode
         // The model that advises it (src/advisor.ts).
@@ -164,7 +180,10 @@ export function snapshot() {
         commands: activeCommands(s).slice(0, 6).map((c) => ({ detail: c.detail, startedAt: c.at })),
         commandCount: activeCommands(s).length,
         workflows,
-        plan: total ? { done, total, current: current?.c, index: s.plan!.indexOf(current!) + 1 } : null,
+        // Each step's state in order (c done, i on it, p to do): a session may take its steps out
+        // of order, so the page draws each one where it is, not by count.
+        plan: total ? { done, total, current: current?.c, index: s.plan!.indexOf(current!) + 1,
+          steps: s.plan!.map((st) => (st.s === "completed" ? "c" : st.s === "in_progress" ? "i" : "p")).join("") } : null,
         reminder: reminderView(s, now),
         made: madeTasks(s.made, now),
       };

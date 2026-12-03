@@ -254,7 +254,7 @@
      row is taller than the 2 px line so its tooltip is easy to hover. */
   .bar { display: flex; align-items: center; gap: 8px; height: 12px; margin-top: 2px; }
   .bar .segs { flex: 1; display: flex; align-items: center; gap: 4px; }
-  .bar .segs span { flex: 1; height: 4px; border-radius: 2px; background: var(--color-fill); }
+  .bar .segs span { flex: 1; height: 4px; border-radius: 2px; background: var(--color-fill-strong); }
   .bar .segs span.on { background: var(--color-mark-working); }
   .bar .segs span.now { background: color-mix(in srgb, var(--color-mark-working) 45%, transparent); }
   /* The step in progress breathes while the session works, in step with its spinner, in a
@@ -430,6 +430,14 @@
     width: 22px; height: 16px; border: 1px solid currentColor; border-radius: 3.5px;
     font-size: 9.5px; line-height: 1; font-weight: 700; letter-spacing: 0.04em; text-indent: 0.04em; /* the spacing after the C, matched before the U: centered */
   }
+  /* The permission mode, when it isn't your usual one: its word in a 1 px box, as UC, last. */
+  .card .time .meta .pmode {
+    flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+    height: 16px; padding: 0 4px; border: 1px solid currentColor; border-radius: 3.5px;
+    font-size: 10px; line-height: 1; font-weight: 600;
+  }
+  .card .time .meta .pmode > i { font-style: normal; }
+  .card .time .meta :is(.mdl, .fast, .eff, .uc, .advr) + .pmode { margin-left: 2px; }
   /* Fast mode: the fast forward mark, two filled triangles with no box around them, right after
      the model, before the effort: its last reply ran in fast mode, as the transcript says. As
      tall as the model's capitals (8 px), in whole pixels, with a pixel of air on each side: with
@@ -480,11 +488,11 @@
   @container (max-width: 259px) { .card .time .meta .mdl { display: none; } }
   @container (max-width: 199px) {
     .card .time .meta .eff { display: none; }
-    .card .time .meta:not(:has(.uc, .advr)), .card .time .meta:not(:has(.uc, .advr)) + .msep { display: none; }
+    .card .time .meta:not(:has(.uc, .advr, .pmode)), .card .time .meta:not(:has(.uc, .advr, .pmode)) + .msep { display: none; }
   }
   .card .time .meta.no-mdl .mdl, .card .time .meta.no-eff :is(.mdl, .eff), .card .time .meta.no-adv :is(.mdl, .eff, .advr) { display: none; }
-  .card .time .meta.no-eff:not(:has(.uc, .fast, .advr)), .card .time .meta.no-eff:not(:has(.uc, .fast, .advr)) + .msep,
-  .card .time .meta.no-adv:not(:has(.uc, .fast)), .card .time .meta.no-adv:not(:has(.uc, .fast)) + .msep,
+  .card .time .meta.no-eff:not(:has(.uc, .fast, .advr, .pmode)), .card .time .meta.no-eff:not(:has(.uc, .fast, .advr, .pmode)) + .msep,
+  .card .time .meta.no-adv:not(:has(.uc, .fast, .pmode)), .card .time .meta.no-adv:not(:has(.uc, .fast, .pmode)) + .msep,
   .card .time .meta.no-meta, .card .time .meta.no-meta + .msep { display: none; }
 
   /* ---------- answers: a question's buttons at the card's foot ----------
@@ -1207,8 +1215,14 @@
       return `<span class="a-b ctl ${i ? "sec" : "pri"}${opens ? " opens" : ""}" data-answer="${i}" title="${esc(tip)}"><span>${esc(a.label)}</span>${opens ? `<span class="oi">${ICON.open}</span>` : ""}</span>`;
     }).join("")}${micHtml(s)}</div>`;
   }
+  // A question no one can answer from the card: no answers came with it, and nothing is there
+  // to take your words (the Claude app closed its session, or its mod isn't installed). It needs
+  // you still, so its foot says where to answer, and a click opens the session there.
+  const openToAnswer = (s) => s.kind !== "task" && !isCloud(s) && s.status === "asks" && s.needsYou && !answerable(s) && !replied(s) && !s.canAnswer && !s.canSay;
+  const openFoot = (s) => `<div class="ans"><span class="a-b ctl pri opens" data-open-sid="${esc(s.sid)}" title="Opens the session: answer there"><span>Open to answer</span><span class="oi">${ICON.open}</span></span></div>`;
   // VoiceOver: what the answers are, and what a click or ⌘↩ does with the first.
   function answerWords(s) {
+    if (openToAnswer(s)) return ["Open to answer opens the session to answer there"];
     if (replied(s) && s.reply.state === "failed") return [`Couldn't send your answer “${s.reply.text}”`];
     if (replied(s)) return [s.reply.state === "pending" ? "Sending your answer" : SENT_WORDS];
     if (!answerable(s)) return canMic(s) ? ["You can dictate an answer"] : [];
@@ -1714,9 +1728,18 @@
   function bar(s) {
     // Only a plan still in progress; one with every step done has nothing left to show.
     if (!s.plan || s.plan.done >= s.plan.total || !(s.status === "working" || s.status === "waiting") || s.background) return "";
-    const segs = Array.from({ length: s.plan.total }, (_, i) =>
-      `<span class="${i < s.plan.done ? "on" : i === s.plan.index - 1 ? "now" : ""}"></span>`).join("");
-    const tip = `Plan: ${s.plan.done} of ${s.plan.total} steps done${s.plan.current ? `, now on step ${s.plan.index}` : ""}`;
+    // Each step where it is: a session may take them out of order. A step still to do behind
+    // one done or under way was left for later; the tooltip names it.
+    // An older server sends no steps: done ones first, then the one it's on.
+    const steps = s.plan.steps || Array.from({ length: s.plan.total }, (_, i) => (i < s.plan.done ? "c" : i === s.plan.index - 1 ? "i" : "p")).join("");
+    const last = Math.max(steps.lastIndexOf("c"), steps.lastIndexOf("i"));
+    const left = [];
+    const segs = [...steps].map((m, i) => {
+      if (m === "p" && i < last) left.push(i + 1);
+      return `<span class="${m === "c" ? "on" : m === "i" ? "now" : ""}"></span>`;
+    }).join("");
+    const tip = `Plan: ${s.plan.done} of ${s.plan.total} steps done${s.plan.current ? `, now on step ${s.plan.index}` : ""}` +
+      (left.length ? `; ${left.length > 1 ? "steps" : "step"} ${left.join(", ")} left for later` : "");
     return `<div class="bar" title="${tip}" aria-hidden="true"><span class="segs">${segs}</span></div>`;
   }
 
@@ -1910,12 +1933,27 @@
   function metaOf(s) {
     const model = s.kind === "task" ? "" : modelName(s.model);
     const adv = s.kind === "task" ? "" : modelName(s.advisor?.model);
-    return model ? { model, effort: EFFORT[s.effort] || "", mark: EFFORT[s.effort] ? EFFORT_MARK[s.effort] : "", ultra: Boolean(s.ultra), fast: Boolean(s.fast), adv } : null;
+    const pm = s.kind === "task" || isCloud(s) ? "" : s.pm || "";
+    const mark = PM_MARK[pm] && pm !== pmHidden ? PM_MARK[pm] : "";
+    if (!model) return mark ? { model: "", pm: mark, pmWords: PM_WORDS[pm] } : null; // no model yet: the mode alone
+    return { model, effort: EFFORT[s.effort] || "", mark: EFFORT[s.effort] ? EFFORT_MARK[s.effort] : "", ultra: Boolean(s.ultra), fast: Boolean(s.fast), adv,
+      pm: mark, pmWords: PM_WORDS[pm] || "" };
+  }
+  // The permission mode, from the hook's last event: a word in a box, only on a card whose mode
+  // isn't the one most of your sessions use (pmHidden), so the exceptions stand out. The tooltip
+  // always says it.
+  const PM_MARK = { default: "Ask", acceptEdits: "Edits", plan: "Plan", auto: "Auto", bypassPermissions: "Bypass", dontAsk: "No asks" };
+  const PM_WORDS = { default: "Asks before acting", acceptEdits: "Accepts edits on its own", plan: "Plan mode", auto: "Auto mode", bypassPermissions: "Bypasses permissions", dontAsk: "Never asks" };
+  let pmHidden = "default";
+  function usualPm(list) {
+    const n = new Map();
+    for (const s of list) if (s.pm && s.kind !== "task" && !isCloud(s)) n.set(s.pm, (n.get(s.pm) || 0) + 1);
+    return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] || "default";
   }
   // Fast mode's mark: fast forward, two filled triangles, with no box.
   const FAST = `<svg viewBox="0 0 11 8" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0 5.5 4 0 8Z M5.5 0 11 4 5.5 8Z"/></svg>`;
-  const metaWords = (m) => (m ? [m.model, m.fast && "Fast mode", m.effort && `${m.effort} effort`, m.ultra && "Ultracode", m.adv && `Advised by ${m.adv}`].filter(Boolean) : []);
-  const metaHtml = (m) => (m ? `<span class="meta" aria-hidden="true"><span class="mdl">${esc(m.model)}</span>${m.fast ? `<span class="fast">${FAST}</span>` : ""}${m.mark ? `<span class="eff${m.mark === "MAX" ? " max" : ""}"><i>${m.mark}</i></span>` : ""}${m.ultra ? `<span class="uc"><i>UC</i></span>` : ""}${m.adv ? `<span class="advr"><i>${esc(m.adv[0])}</i></span>` : ""}</span><span class="msep" aria-hidden="true"></span>` : "");
+  const metaWords = (m) => (m ? [m.model, m.fast && "Fast mode", m.effort && `${m.effort} effort`, m.ultra && "Ultracode", m.adv && `Advised by ${m.adv}`, m.pmWords].filter(Boolean) : []);
+  const metaHtml = (m) => (m ? `<span class="meta" aria-hidden="true">${m.model ? `<span class="mdl">${esc(m.model)}</span>` : ""}${m.fast ? `<span class="fast">${FAST}</span>` : ""}${m.mark ? `<span class="eff${m.mark === "MAX" ? " max" : ""}"><i>${m.mark}</i></span>` : ""}${m.ultra ? `<span class="uc"><i>UC</i></span>` : ""}${m.adv ? `<span class="advr"><i>${esc(m.adv[0])}</i></span>` : ""}${m.pm ? `<span class="pmode"><i>${m.pm}</i></span>` : ""}</span><span class="msep" aria-hidden="true"></span>` : "");
 
   // A tag centers its letters by their advance and their line, but SF Pro's letters don't sit
   // evenly in either. Across, side bearings and the spacing after the last letter leave them up
@@ -2005,7 +2043,7 @@
   // screen pixels), and a tag after UC (22 px wide) lands half a pixel off the one before it.
   function snapMeta(m) {
     m.style.translate = "";
-    const tags = [...m.querySelectorAll(".eff, .uc, .fast, .advr")];
+    const tags = [...m.querySelectorAll(".eff, .uc, .fast, .advr, .pmode")];
     for (const t of tags) t.style.translate = "";
     const k = drawScale();
     for (const t of tags) {
@@ -2065,7 +2103,7 @@
       </div>
       <div class="title">${esc(s.title)}</div>
       <div class="detail">${detail(s)}</div>
-      ${isCloud(s) ? cloudFoot(s) : permitOf(s) ? permitFoot(s) : answerable(s) || replied(s) ? answersFoot(s) : `${tags(s)}${bar(s)}`}`;
+      ${isCloud(s) ? cloudFoot(s) : permitOf(s) ? permitFoot(s) : answerable(s) || replied(s) ? answersFoot(s) : openToAnswer(s) ? openFoot(s) : `${tags(s)}${bar(s)}`}`;
     // A row of free height (the compact view) keeps its height while its answer is out, so
     // the rows under it stay put and what it says sits where the answers were.
     const sent = sentOf(s);
@@ -3748,6 +3786,7 @@
   function render() {
     if (document.hidden) { behind = true; return; }
     behind = false;
+    pmHidden = usualPm(state.sessions);
     checkDict();
     renderHeader();
     renderBanner();

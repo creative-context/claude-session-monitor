@@ -2,7 +2,7 @@
 // and when it does, is the question this session's own or another session's that it passes on?
 // Run with `bun test`. Every text here is made up.
 import { expect, test } from "bun:test";
-import { classifyClosing, type Other } from "../closing.ts";
+import { classifyClosing, namesIn, unlinked, type Other } from "../closing.ts";
 
 const DRAFT = "local_5d1e7a20-3b4c-4d5e-8f60-718293a4b5c6";
 const BILLING = "local_1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
@@ -218,6 +218,31 @@ test("not ahead: a session it names, or no session at all", () => {
   expect(classifyClosing("billing-api te va a preguntar por los permisos en su sesión.", byName, []).ahead).toBe(false);
   expect(classifyClosing("Mañana el script te va a preguntar la contraseña otra vez.", others, []).ahead).toBe(false);
   expect(classifyClosing("Listo el cambio. Las pruebas pasan.", others, []).ahead).toBe(false);
+});
+
+// A request that names a session where your next step is: the turn rules take it only when that
+// session also got a message from this one, so short names and folders count here.
+const short: Other[] = [
+  { sid: "cli-shed", names: ["Shed", "garden"] },
+  { sid: "cli-tide", names: ["Tide"] },
+  { sid: "cli-draft", local: DRAFT, names: ["Draft review 58"] },
+];
+test("names a session by its exact title, short too, or by a link's words whatever its ID", () => {
+  expect(namesIn("The order is with Shed now; approve it there.", short)).toEqual(["cli-shed"]);
+  expect(namesIn("Approve it in [Shed](#local_ab12) once it shows the totals.", short)).toEqual(["cli-shed"]);
+  expect(namesIn("Tide holds both sketches. Pick one when they're up.", short)).toEqual(["cli-tide"]);
+  expect(namesIn(`Lee el texto en ${link}.`, short)).toEqual(["cli-draft"]);
+});
+test("names no session: other capitals, part of a word, or this session's own name", () => {
+  expect(namesIn("Check the tide chart before we sail.", short)).toEqual([]);
+  expect(namesIn("Shedding the old rows is done. Approve it?", short)).toEqual([]);
+  expect(namesIn("The order is with Shed now; approve it there.", short, ["Shed"])).toEqual([]);
+});
+test("a card shows a session link's words alone", () => {
+  expect(unlinked("Approve it in [Shed](#local_ab12) once it shows the totals.")).toBe("Approve it in Shed once it shows the totals.");
+  expect(unlinked("Approve it in [Shed](localab12) once it shows the totals.")).toBe("Approve it in Shed once it shows the totals.");
+  expect(unlinked("Give the OK to [Shed] in its session.")).toBe("Give the OK to [Shed] in its session.");
+  expect(unlinked(undefined)).toBeUndefined();
 });
 
 const asks = rows.filter(([, r]) => r.is === "asks").length;

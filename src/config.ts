@@ -26,3 +26,5 @@ export const CLOUD_EVERY_MS = Number(process.env.CSM_CLOUD_EVERY_MS) || 10_000; 
 // Tokens for Insights (src/tokens.ts): read from the transcripts only with CSM_TOKENS=1, which the
 // app sets from its Count tokens setting (off by default).
 export const TOKENS = process.env.CSM_TOKENS === "1";
+// How long a step handed to another session waits there for the message to arrive (src/turns.ts).
+export const HANDOFF_PENDING_MS = 30 * 60_000;

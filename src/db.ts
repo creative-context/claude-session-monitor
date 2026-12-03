@@ -5,6 +5,7 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DIR, LOG, WEEK_MS, FORGET_MS, MAX_SESSIONS } from "./config.ts";
 import { type Status, type Session, type Reminder, tasks, sessions, pins, dirty, allDirty, clean, bump, FUTURE_SLACK_MS } from "./state.ts";
+import { unlinked } from "../closing.ts";
 import { relativesOf } from "./desktop.ts";
 import { madeTasks } from "./tasks.ts";
 import { activeAgents } from "./agents.ts";
@@ -71,6 +72,7 @@ function open(file: string) {
   if (!cols.includes("relay")) db.exec("ALTER TABLE sessions ADD COLUMN relay TEXT"); // its turn start and whose question it passes on
   if (!cols.includes("advisor")) db.exec("ALTER TABLE sessions ADD COLUMN advisor TEXT"); // the model that advises it, while one is on
   if (!cols.includes("advisor_read")) db.exec("ALTER TABLE sessions ADD COLUMN advisor_read INTEGER"); // how far its transcript was read for it
+  if (!cols.includes("pm")) db.exec("ALTER TABLE sessions ADD COLUMN pm TEXT"); // its permission mode, from the hook's last event
   // When you pinned it, or null. Only the pin route writes it: the upsert below never touches it.
   if (!cols.includes("pinned_at")) db.exec("ALTER TABLE sessions ADD COLUMN pinned_at INTEGER");
   // Its time working per day, the last 8 days, how far it was counted and when a turn still
@@ -90,8 +92,8 @@ function open(file: string) {
   db.query("UPDATE sessions SET last_at = ?1 WHERE last_at > ?2").run(Date.now(), Date.now() + FUTURE_SLACK_MS);
   db.exec("CREATE INDEX IF NOT EXISTS sessions_task ON sessions(task, first_at)");
   upsert = db.prepare(`INSERT INTO sessions
-    (sid, title, prompt, project, cwd, app_cwd, tp, first_at, last_at, status, outcome, recap, ask, error, note, model, pid, archived, task, sched, wait, relay, advisor, advisor_read, worked, stats)
-    VALUES ($sid, $title, $prompt, $project, $cwd, $app_cwd, $tp, $first_at, $last_at, $status, $outcome, $recap, $ask, $error, $note, $model, $pid, $archived, $task, $sched, $wait, $relay, $advisor, $advisor_read, $worked, $stats)
+    (sid, title, prompt, project, cwd, app_cwd, tp, first_at, last_at, status, outcome, recap, ask, error, note, model, pid, archived, task, sched, wait, relay, advisor, advisor_read, pm, worked, stats)
+    VALUES ($sid, $title, $prompt, $project, $cwd, $app_cwd, $tp, $first_at, $last_at, $status, $outcome, $recap, $ask, $error, $note, $model, $pid, $archived, $task, $sched, $wait, $relay, $advisor, $advisor_read, $pm, $worked, $stats)
     ON CONFLICT(sid) DO UPDATE SET
       title = coalesce(excluded.title, title), prompt = coalesce(excluded.prompt, prompt),
       project = coalesce(excluded.project, project), cwd = coalesce(excluded.cwd, cwd),
@@ -104,7 +106,7 @@ function open(file: string) {
       -- The advisor and how far its transcript was read go together: while a scan is under way
       -- (no offset), the row keeps the pair it has.
       advisor = CASE WHEN excluded.advisor_read IS NULL THEN advisor ELSE excluded.advisor END,
-      advisor_read = coalesce(excluded.advisor_read, advisor_read),
+      advisor_read = coalesce(excluded.advisor_read, advisor_read), pm = coalesce(excluded.pm, pm),
       -- A session met again in memory reads its row's count first (src/worked.ts); one not read yet keeps it.
       worked = coalesce(excluded.worked, worked), stats = coalesce(excluded.stats, stats)`);
   textOf = db.prepare("SELECT title, prompt, project, recap FROM sessions WHERE sid = ?");
@@ -175,11 +177,14 @@ export const rowOf = (s: Session) => ({
   $wait: s.status === "waiting" ? JSON.stringify({ w: s.wait, k: s.waitKind, a: s.waitAgent, p: s.waitPrev }) : null,
   // When its turn started, and whose question it passes on: checkRelayed() needs them, and the
   // turns read before a restart aren't read again. Session IDs and a time, nothing typed.
-  $relay: s.lastPrompt != null || s.relaysAhead || s.relayed?.length
-    ? JSON.stringify({ p: s.lastPrompt, a: s.relaysAhead || undefined, d: s.relayed?.length ? s.relayed : undefined }) : null,
+  $relay: s.lastPrompt != null || s.relaysAhead || s.relayed?.length || s.handoff
+    ? JSON.stringify({ p: s.lastPrompt, a: s.relaysAhead || undefined, d: s.relayed?.length ? s.relayed : undefined,
+      h: s.handoff ? [s.handoff.to, s.handoff.at, s.handoff.got ?? null] : undefined }) : null,
   // The model that advises it, so the card keeps its mark after a restart, and how far its
   // transcript was read for it, so a restart reads only what was added since (src/advisor.ts).
   $advisor: s.advisor?.model ?? null, $advisor_read: s.advisorRead ?? null,
+  // Its permission mode, so the card keeps it after a restart: the log resumes past the event that said it.
+  $pm: typeof s.pm === "string" && /^[A-Za-z]{1,40}$/.test(s.pm) ? s.pm : null,
   // Its time working per day, without the part of a turn still working (src/worked.ts).
   $worked: storedWorked(s.worked),
   // The end of its last turn counted for Insights (src/stats.ts), so the log read again doesn't count it twice.
@@ -190,10 +195,14 @@ const relayOf = (v: unknown): Partial<Session> => {
     const r = typeof v === "string" ? JSON.parse(v) : null;
     if (!r) return {};
     const ids = Array.isArray(r.d) ? r.d.filter((x: unknown) => typeof x === "string") : [];
+    // The session it handed your next step to: its ID, this turn's start, when the message got there.
+    const h = Array.isArray(r.h) && typeof r.h[0] === "string" && typeof r.h[1] === "number"
+      ? { to: r.h[0], at: r.h[1], ...(typeof r.h[2] === "number" ? { got: r.h[2] } : {}) } : undefined;
     return {
       lastPrompt: typeof r.p === "number" ? r.p : undefined,
       relaysAhead: r.a === true || undefined,
       relayed: ids.length ? ids : undefined,
+      handoff: h,
     };
   } catch { return {}; }
 };
@@ -295,6 +304,7 @@ export function loadRecent() {
       ...relayOf(r.relay),
       advisor: typeof r.advisor === "string" && /^claude-[a-z0-9.-]{1,60}$/.test(r.advisor) ? { model: r.advisor } : undefined,
       advisorRead: typeof r.advisor_read === "number" && r.advisor_read >= 0 ? r.advisor_read : undefined,
+      pm: typeof r.pm === "string" && /^[A-Za-z]{1,40}$/.test(r.pm) ? r.pm : undefined,
       ...(status === "waiting" ? waitOf(r.wait) : {}),
       worked,
       stats: statsOf(r.stats),
@@ -351,7 +361,7 @@ export function history(q: string, limit: number, offset: number, pinnedOnly = f
       status: r.status === "done" || (r.status === "ended" && r.outcome === "asks" && rowNeedsYou(r, now)) ? (r.outcome ?? "done") : r.status,
       needsYou: rowNeedsYou(r, now),
       recap: r.recap ?? undefined,
-      ask: r.ask ?? undefined,
+      ask: unlinked(r.ask ?? undefined),
       error: r.error ?? undefined,
       note: r.note ?? undefined,
       archived: Boolean(r.archived),

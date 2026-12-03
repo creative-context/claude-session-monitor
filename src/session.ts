@@ -1,9 +1,8 @@
 // The state machine: what each hook event does to its session.
 
-import { existsSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { nextRun, parseCron } from "../cron.ts";
 import { type Status, type Step, type Ev, type Session, sessions, bump, appAsk } from "./state.ts";
-import { readRange } from "./log.ts";
 import { hasAppFile, readAppFileSoon, readDesktopSoon } from "./desktop.ts";
 import { timeOf } from "./tasks.ts";
 import { answersOf, clearReply, forgetAnswer } from "./answers.ts";
@@ -36,7 +35,7 @@ export function setStatus(s: Session, status: Status, t: number, end = t) {
   }
   if (status !== "done" && !keep) {
     s.classified = false;
-    s.outcome = s.askText = s.errorText = undefined;
+    s.outcome = s.askText = s.errorText = s.handoff = undefined;
   }
   if (status !== "waiting") {
     s.wait = undefined;
@@ -104,11 +103,88 @@ export const fastOf = (row: any): boolean | undefined => {
   return v === "fast" ? true : v === "standard" ? false : undefined;
 };
 
+// The plan calls in a transcript's line, as replayed: an update_plan's input, or WRAP for a
+// wrap-up (it completes the step under way). Only the session's own replies, never a subagent's
+// or a copy of the conversation another kind of line carries.
+const WRAP = Symbol("wrap");
+type PlanOp = any;
+function planOps(line: string): PlanOp[] {
+  if (!line.includes("mcp__ccd_turn__")) return [];
+  let row: any;
+  try {
+    row = JSON.parse(line);
+  } catch {
+    return [];
+  }
+  if (row.type !== "assistant" || row.isSidechain || row.isMeta || !Array.isArray(row.message?.content)) return [];
+  const ops: PlanOp[] = [];
+  for (const b of row.message.content) {
+    if (b?.type !== "tool_use") continue;
+    if (b.name === "mcp__ccd_turn__update_plan" && b.input) ops.push(b.input);
+    if (b.name === "mcp__ccd_turn__wrap_up") ops.push(WRAP);
+  }
+  return ops;
+}
+const setsSteps = (op: PlanOp) => op !== WRAP && Array.isArray(op?.items);
+
+// A long session's transcript grows by megabytes a turn, so the call that set its plan's steps
+// can sit before the last 2 MB that hydrate reads, with only "next step" calls after it. Then
+// this reads back from there, 4 MB at a time and 48 MB at most, parsing only the lines with
+// the plan's calls, to the last one that set the steps; it returns that call and the ones
+// after it, oldest first. `to` is the start of a line. Bytes, not text, until a line is whole,
+// so a character cut between two reads stays whole.
+const BACK_CHUNK = 4_000_000, BACK_MAX = 48_000_000;
+export function planCallsBefore(file: string, to: number): PlanOp[] {
+  const found: PlanOp[][] = []; // newest line first
+  const fd = openSync(file, "r");
+  try {
+    let pos = to, carry = Buffer.alloc(0);
+    while (pos > 0 && to - pos < BACK_MAX) {
+      const from = Math.max(0, pos - BACK_CHUNK, to - BACK_MAX);
+      const buf = Buffer.alloc(pos - from);
+      readSync(fd, buf, 0, buf.length, from);
+      const all = Buffer.concat([buf, carry]);
+      // The first piece may be cut at `from`: it waits for the chunk before, unless this is the file's start.
+      const cut = from > 0 ? all.indexOf(10) : -1;
+      carry = cut >= 0 ? all.subarray(0, cut) : Buffer.alloc(0);
+      const lines = all.subarray(cut + 1).toString("utf8").split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const ops = planOps(lines[i]);
+        if (!ops.length) continue;
+        found.push(ops);
+        // The last call in the line that sets the steps starts the replay; later calls stay.
+        const k = ops.findLastIndex(setsSteps);
+        if (k >= 0) {
+          found[found.length - 1] = ops.slice(k);
+          return found.reverse().flat();
+        }
+      }
+      if (cut < 0) break;
+      pos = from;
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return []; // no call that set the steps in reach: no plan
+}
+
 export function hydrate(s: Session) {
   if (s.hydrated || !s.tp || !existsSync(s.tp)) return;
   s.hydrated = true;
   const size = statSync(s.tp).size;
-  const lines = readRange(s.tp, Math.max(0, size - 2_000_000), size).split("\n");
+  const from = Math.max(0, size - 2_000_000);
+  const win = Buffer.alloc(size - from);
+  const fd = openSync(s.tp, "r");
+  try {
+    readSync(fd, win, 0, win.length, from);
+  } finally {
+    closeSync(fd);
+  }
+  // Whole lines only: the first one may be cut at `from`.
+  const nl = from > 0 ? win.indexOf(10) : -1;
+  const start = from > 0 && nl < 0 ? size : from + nl + 1;
+  const lines = win.subarray(start - from).toString("utf8").split("\n");
+  const ops: PlanOp[] = []; // the plan's calls in these 2 MB, oldest first
   let plan: Step[] | undefined;
   let recap: string | undefined;
   let ask: string | undefined;
@@ -136,15 +212,18 @@ export function hydrate(s: Session) {
     fast = fastOf(row) ?? fast;
     for (const b of content) {
       if (b?.type !== "tool_use") continue;
-      if (b.name === "mcp__ccd_turn__update_plan") plan = applyPlan(plan, b.input);
+      if (b.name === "mcp__ccd_turn__update_plan" && b.input) ops.push(b.input);
       if (b.name === "mcp__ccd_turn__wrap_up") {
         recap = b.input?.recap;
         ask = b.input?.ask;
         actions = b.input?.actions;
-        plan = completeCurrent(plan);
+        ops.push(WRAP);
       }
     }
   }
+  // Only "next step" calls here: the steps were set before these 2 MB.
+  const replay = ops.length && !ops.some(setsSteps) && start > 0 ? [...planCallsBefore(s.tp, start), ...ops] : ops;
+  for (const op of replay) plan = op === WRAP ? completeCurrent(plan) : applyPlan(plan, op);
   if (!s.plan) s.plan = plan;
   if (model && !hasAppFile(s.sid)) s.model = model; // a session in a terminal; the app's file says it otherwise
   if (fast !== undefined) s.fast = fast || undefined; // in the app or a terminal: only the transcript says it
@@ -219,6 +298,18 @@ export function noteSchedule(s: Session, e: Ev) {
   bump(s);
 }
 
+// Who sent a message from another session, as the message's first words say: the Claude app's
+// ID for the sender (from="local_…", or from-session="local_…" beside a socket), or the
+// sender's process, from its socket's name (from="uds:/…/123.sock").
+export function crossSender(prompt?: string): string | undefined {
+  if (!prompt?.startsWith("<cross-session-message ")) return undefined;
+  const head = prompt.slice(0, 200);
+  const local = /\bfrom(?:-session)?="(local_[0-9a-f-]{8,40})"/.exec(head)?.[1];
+  if (local) return local;
+  const pid = /\bfrom="uds:[^"]*?\/(\d{1,9})\.sock"/.exec(head)?.[1];
+  return pid ? `pid:${pid}` : undefined;
+}
+
 export function apply(e: Ev) {
   if (!e || typeof e.sid !== "string" || typeof e.ev !== "string" || typeof e.t !== "number") return;
 
@@ -261,9 +352,13 @@ export function apply(e: Ev) {
       s.reminders = undefined; // they lived in its process
       break;
 
-    case "UserPromptSubmit":
+    case "UserPromptSubmit": {
       setStatus(s, "working", e.t);
       s.lastPrompt = e.t;
+      // A message from another session starts with who sent it, in the prompt's first words the
+      // hook already keeps: the Claude app's ID for the sender, or its process's socket.
+      const from = crossSender(e.prompt);
+      if (from) s.heard = [...(s.heard ?? []).filter((h) => e.t - h.t < 86_400_000), { from, t: e.t }].slice(-5);
       s.prompt = e.prompt ?? s.prompt;
       // A plan with every step done belongs to the last request, not to this one.
       if (s.plan?.length && s.plan.every((st) => st.s === "completed")) s.plan = undefined;
@@ -272,9 +367,11 @@ export function apply(e: Ev) {
       s.inFlight = 0;
       s.askSoon = undefined;
       break;
+    }
 
     case "PreToolUse": {
       if (fromSubagent) break;
+      if (e.tool === "SendMessage" || e.tool === "mcp__ccd_session_mgmt__send_message") s.sentAt = e.t; // to another session
       if (e.tool === "mcp__ccd_turn__update_plan") {
         s.plan = applyPlan(s.plan, e.x);
         break;

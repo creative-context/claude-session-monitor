@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.0
+
+- Insights is laid out again. The figures sit across the top from the left, each with small bars for the ranges before it once three have been counted, in place of the eight-week trends. Activity by hour comes right under them, across the whole width, then Needed you with Turn results. A panel with nothing to show stays out and the others in its row take its room: with Count tokens off, the tokens figure and the three token panels stay out and one line says why. The lists set each row's height and the charts fill it, so no panel is left with an empty area.
+- A card shows its session's permission mode when it isn't the one most of your sessions use: a word in an outline after the model's tags (Ask, Edits, Plan, Auto, Bypass or No asks). The time's tooltip always says the mode, and it's kept across a restart.
+- A card asking you something that can't be answered from it, because the Claude app has closed its session or the plugin isn't in it, and that came with no answer buttons, shows Open to answer, which opens the session. Before, it showed no way to answer at all.
+- A turn that hands your next step to another session (it sends that session a message, and what it asks of you names it) no longer needs you while that session works on it or asks you. Once that session asks you, the card is done; if it stops without asking, the card needs you again. Before, both cards needed you for the same step.
+- A card that links another session the way the Claude app does shows the session's name alone. Before, it showed the link's brackets and its ID.
+- A plan's bar draws each step in its place. A session that works on step 3 before step 2 shows step 2 still to do, and one that goes back to step 2 shows step 3 done. Before, the bar filled done steps from the left by count, so going back drew the step it was on as done and a done step as still to do. The track is a little clearer, and the bar's tooltip names a step left for later.
+- A long session keeps its plan's bar when the app restarts. Before, if the call that set the plan's steps was further back than the last 2 MB of its transcript, as in a session that has run for days, the bar was gone until the session sent its whole plan again.
+
 ## 0.12.1
 
 - A question the Claude app still marks as waiting on you keeps needing you after a day, and after the app closes the session's process, until you answer it, open the session in the app or archive it, like the app's own sidebar dot. Before, it stopped after a day, and a session the app had closed took its question with it. It stays while the session is in Last 7 Days.

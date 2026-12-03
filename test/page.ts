@@ -18,9 +18,12 @@
 // Allow or Deny send it; a page without it, in a plain browser, only looks: its answers open
 // the session and no permission shows Allow or Deny.
 // Cloud sessions from the demo's made-up Claude app cache: their cards, foot, tooltip and opening.
-// Insights: each range, the picker kept, a range change, hover on each chart, the header's four
-// views, a brand-new install (a second server on an empty folder, port 4752), tokens off,
-// filling in and a short history (the demo's replies changed in the test), Reduce Motion.
+// Insights: each range, the picker kept, a range change, hover on each chart and on a figure's
+// small bars, the header's four views; the figures on the window from the left, the rows of panels
+// with Activity by hour first, panels with nothing hidden and named in the notes; a brand-new
+// install (a second server on an empty folder, port 4752), tokens off, filling in and a short
+// history (the demo's replies changed in the test), 1000 px between the breakpoints, Reduce Motion.
+// A card's plan bar: each step where it is, the step it's on taller, out of order, on an amber card.
 // In each window size the page has a layout for,
 // in a browser and inside the app (?embed). Opening a session is caught, never sent.
 // Screenshots of each state go in the folder given.
@@ -174,7 +177,7 @@ const metaOf = (c: any) => c.evaluate((el: HTMLElement) => {
   const t = time.getBoundingClientRect(), g = (el.querySelector(":scope > .top > .tag") as HTMLElement).getBoundingClientRect();
   return {
     w: Math.round(r.width), h: Math.round(r.height), sized: !isCard || Math.round(r.height) === Math.round(want), isCard,
-    model: shown(".mdl"), effort: shown(".eff"), ultra: shown(".uc"), fast: shown(".fast"), advisor: shown(".advr"), any: visible(meta),
+    model: shown(".mdl"), effort: shown(".eff"), ultra: shown(".uc"), fast: shown(".fast"), advisor: shown(".advr"), pm: shown(".pmode"), any: visible(meta),
     cls: meta?.className ?? "", timeShown: visible(time),
     text: visible(meta) ? meta!.innerText.replace(/\s+/g, " ").trim() : "",
     fits: t.right <= r.right - parseFloat(getComputedStyle(el).paddingRight) + 0.5 && (!isCard || g.right <= t.left + 0.5)
@@ -207,6 +210,15 @@ try {
     await permitsHeld(page);
     await settle(page);
     const shot = (what: string) => page.screenshot({ path: join(OUT, `${size.name}${mode ? "-app" : ""}-${what}.png`) });
+
+    // A question no one can answer from the card (it came with no answers, and with no key here
+    // nothing takes words): its foot says Open to answer, and a click opens its session.
+    {
+      const c = card(page, "Go through every open issue");
+      const btn = c.locator(".ans [data-open-sid]", { hasText: "Open to answer" });
+      const sid = await btn.getAttribute("data-open-sid").catch(() => "");
+      ok((await btn.count()) === 1 && !!sid && (await opensFor(page, sid, () => btn.click())), `${tag}: a question no one can answer from the card says Open to answer, and a click opens its session`);
+    }
 
     for (const view of ["week", "history", "scheduled", "insights"]) {
       if (view !== "week") {
@@ -419,16 +431,33 @@ try {
     const tag = `${size.name}, the model`;
     const ultra = card(page, SEND);
     const m = await metaOf(ultra);
-    ok(m.tip.startsWith("Opus 5.5 · Extra effort · Ultracode · Advised by Fable 5.2\n"), `${tag}: the time's tooltip says it in words (${JSON.stringify(m.tip)})`);
-    ok(m.aria.includes("Opus 5.5. Extra effort. Ultracode. Advised by Fable 5.2"), `${tag}: VoiceOver says it too`);
+    ok(m.tip.startsWith("Opus 5.5 · Extra effort · Ultracode · Advised by Fable 5.2 · Asks before acting\n"), `${tag}: the time's tooltip says it in words, its permission mode last (${JSON.stringify(m.tip)})`);
+    ok(m.aria.includes("Opus 5.5. Extra effort. Ultracode. Advised by Fable 5.2. Asks before acting"), `${tag}: VoiceOver says it too`);
+    // The permission mode: a word in a 1 px box, last, only on a card whose mode isn't the one
+    // most sessions use (the demo's: Ask). The tooltip and VoiceOver always say it.
+    ok(!m.pm, `${tag}: a session in the usual mode shows no mode`);
+    for (const [title, word, words] of [["Fix the login redirect loop", "Edits", "Accepts edits on its own"], ["Fix the flaky checkout test", "Auto", "Auto mode"], ["Rename the image folders", "Bypass", "Bypasses permissions"]]) {
+      const c = card(page, title), f = await metaOf(c);
+      const box = await c.locator(".pmode").evaluate((el: HTMLElement) => {
+        const cs = getComputedStyle(el);
+        return { text: el.textContent, last: !el.nextElementSibling, line: cs.borderTopWidth === "1px" && cs.borderTopStyle === "solid", h: el.getBoundingClientRect().height, sameColor: cs.borderTopColor === cs.color };
+      });
+      // A row of the compact view hides the model's line; its tooltip still says the mode.
+      if (f.isCard) ok(f.pm && box.text === word && box.last && box.line && box.h === 16 && box.sameColor, `${tag}: "${title}" shows ${word} in a 1 px box, 16 px tall, last (${JSON.stringify(box)})`);
+      // The image folders' session has no model yet: the mode alone, and only the mode in its tooltip.
+      const first = f.tip.split("\n")[0];
+      ok((title === "Rename the image folders" ? first === words && (!f.isCard || f.text === word) : first.endsWith(` · ${words}`)) && f.aria.includes(words),
+        `${tag}: "${title}" says "${words}" in its tooltip and to VoiceOver (${JSON.stringify(first)})`);
+    }
+    ok((await page.locator("#week .card .pmode").count()) === 4, `${tag}: only the four sessions in another mode show one (${await page.locator("#week .card .pmode").count()})`);
     const uc = await ultra.locator(".uc").evaluate((el: HTMLElement) => ({ text: el.textContent, svg: !!el.querySelector("svg"), line: getComputedStyle(el).borderTopWidth === "1px" && getComputedStyle(el).borderTopStyle === "solid" }));
     ok(uc.text === "UC" && !uc.svg && uc.line, `${tag}: ultracode is UC in a tag drawn in a line (${JSON.stringify(uc)})`);
     ok((await ultra.locator(".msep").evaluate((el) => el.textContent)) === "", `${tag}: no dot between the model and the time`);
     const term = await metaOf(card(page, "Onboarding email copy"));
-    ok(term.tip.startsWith("Sonnet 5.5") && !term.tip.includes("effort") && !term.tip.includes("Ultracode"), `${tag}: a terminal session's tooltip has its model only`);
+    ok(term.tip.startsWith("Sonnet 5.5") && !term.tip.includes("effort") && !term.tip.includes("Ultracode"), `${tag}: a terminal session's tooltip has no effort or ultracode`);
     // With --edge, "Rename the billing helpers" has every tag and its last reply ran in fast mode.
     const fast = await metaOf(card(page, "Rename the billing helpers"));
-    ok(fast.tip.split("\n")[0] === "Opus 5.5 · Fast mode · High effort · Ultracode · Advised by Fable 5.2" && fast.aria.includes("Opus 5.5. Fast mode. High effort"), `${tag}: fast mode in the tooltip and for VoiceOver, after the model (${JSON.stringify(fast.tip.split("\n")[0])})`);
+    ok(fast.tip.split("\n")[0] === "Opus 5.5 · Fast mode · High effort · Ultracode · Advised by Fable 5.2 · Asks before acting" && fast.aria.includes("Opus 5.5. Fast mode. High effort"), `${tag}: fast mode in the tooltip and for VoiceOver, after the model (${JSON.stringify(fast.tip.split("\n")[0])})`);
     ok(!m.tip.includes("Fast mode") && !term.tip.includes("Fast mode"), `${tag}: no fast mode where the replies don't say it`);
     const none = await metaOf(card(page, "Upgrade the payments SDK"));
     ok(!none.any && !none.tip.includes("Opus"), `${tag}: a session with no known model shows none`);
@@ -547,14 +576,14 @@ try {
       // A model and the chip only: the pricing FAQ, in a terminal, advised by Opus 5.5.
       const faq = card(page, FAQ);
       ok(JSON.stringify(await parts(faq)) === JSON.stringify(["mdl:Haiku 4.5", "advr:O"]), `${tag}: a terminal session shows its model and the chip only (${JSON.stringify(await parts(faq))})`);
-      { const tp = (await metaOf(faq)).tip; ok(tp.split("\n")[0] === "Haiku 4.5 · Advised by Opus 5.5", `${tag}: its tooltip says "Haiku 4.5 · Advised by Opus 5.5" (${JSON.stringify(tp)})`); }
+      { const tp = (await metaOf(faq)).tip; ok(tp.split("\n")[0] === "Haiku 4.5 · Advised by Opus 5.5 · Asks before acting", `${tag}: its tooltip says "Haiku 4.5 · Advised by Opus 5.5 · Asks before acting" (${JSON.stringify(tp)})`); }
       await faq.screenshot({ path: sx("model-only") });
 
       if (scale === 1 && zoom === 1) {
         // Giving way, card by card narrower: what shows is always the end of the order
         // model, effort, advisor, UC (the model's name goes first, all of it last), the time
         // stays, nothing spills, and once a part has gone it doesn't come back.
-        for (const [title, order] of [[SEND, ["model", "effort", "advisor", "ultra"]], ["Fix the login redirect loop", ["model", "effort", "advisor"]], [FAQ, ["model", "advisor"]]] as const) {
+        for (const [title, order] of [[SEND, ["model", "effort", "advisor", "ultra"]], ["Fix the login redirect loop", ["model", "effort", "advisor", "pm"]], [FAQ, ["model", "advisor"]]] as const) {
           const c = card(page, title);
           const steps: string[] = [];
           let last = 99, bad = "", narrowest = 0;
@@ -2287,11 +2316,16 @@ try {
   // Insights, the fourth view, drawn from /api/insights. In each window size: each range on the
   // demo's made-up history, the picker remembered, a range change that moves what stays and
   // grows the time charts again, hover on each chart in the accent with its tooltip, nothing cut
-  // or past the window, and the header with its four views. Then the states the demo doesn't
-  // have: a brand-new install (a second server on an empty folder, Count tokens off, as it
-  // ships) and, from the demo's own replies changed in the test, tokens off, tokens filling in
-  // and a short history. A search and a count menu from Insights, the app's setView, Reduce
-  // Motion, a stale reply dropped, and no console errors.
+  // or past the window, and the header with its four views. The layout: the figures on panels of
+  // their own, in one row where they fit and two to a row below 940 px (five: below 1060 px) with
+  // an odd last one across the row, none overlapping; then the rows of panels, Activity by hour
+  // first and across the width, a panel with nothing to show hidden, a row with none gone, and
+  // one quiet line under the rows for each thing missing. Each figure's small bars, only from
+  // three counted ranges. Then the states the demo doesn't have: a brand-new install (a second
+  // server on an empty folder, Count tokens off, as it ships) and, from the demo's own replies
+  // changed in the test, tokens off, tokens filling in and a short history; the demo and tokens
+  // off again at 1000 px, between the two breakpoints. A search and a count menu from Insights,
+  // the app's setView, Reduce Motion, a stale reply dropped, and no console errors.
   {
     const EMPTY_PORT = 4752, emptyBase = `http://127.0.0.1:${EMPTY_PORT}`;
     const emptyDir = mkdtempSync(join(tmpdir(), "csm-empty-"));
@@ -2302,21 +2336,94 @@ try {
     });
     for (let i = 0; i < 80; i++) { try { if ((await fetch(emptyBase + "/api/state")).ok) break; } catch {} await Bun.sleep(100); }
     try {
-    const RANGES = { day: ["last 24 hours", "Last 8 days"], week: ["last 7 days", "Last 8 weeks"], month: ["last 30 days", "Last 240 days"] } as Record<string, [string, string]>;
+    // Each range: the picker's words, the block before, one small bar's length, and the needs chart's step (public/insights.js).
+    const RANGES = { day: ["last 24 hours", "the 24 hours before", "24 hours", "Every 3 hours"], week: ["last 7 days", "the 7 days before", "7 days", "By day"], month: ["last 30 days", "the 30 days before", "30 days", "By day"] } as Record<string, [string, string, string, string]>;
+    // The rows of panels, in order, as insights.js lays them out; the panels whose absence the notes name.
+    const ROWS = [["Activity by hour"], ["Needed you", "Turn results"], ["Time by project", "Plan usage by week"], ["Sessions at once", "Effort and settings"], ["Tokens by model", "Tokens by kind", "Top sessions by tokens"], ["Scheduled tasks"]];
+    const NAMED = ["Needed you", "Turn results", "Activity by hour", "Time by project", "Sessions at once", "Effort and settings"];
+    const TOKEN_PANELS = ["Tokens by model", "Tokens by kind", "Top sessions by tokens"];
+    const TOKENS_OFF = "Count tokens is off. Turn it on in Settings to see output tokens, tokens by model and by kind, and the sessions that used the most.";
+    const FILLING = "Filling in from your transcripts…";
     const errorsOf = (page: any) => { const e: string[] = []; page.on("pageerror", (x: any) => e.push(String(x))); page.on("console", (m: any) => { if (m.type() === "error") e.push(m.text()); }); return e; };
     const openInsights = async (page: any) => {
       await page.evaluate(() => (document.querySelector('[data-view="insights"]') as HTMLElement).click());
       await page.waitForSelector('#insights:not([hidden])[data-settled="true"]');
     };
-    // What Insights shows: words that must never appear, and whether anything is cut or past the window.
+    // What Insights shows: its words, the figures and the panels where they are, what's cut, past
+    // the window or overlapping, and the notes under the rows.
     const looks = (page: any) => page.evaluate(() => {
       const root = document.getElementById("insights")!, c = document.getElementById("content")!, cr = c.getBoundingClientRect();
       const text = root.innerText;
-      const past = [...root.querySelectorAll(".box, .tile, .group-head, .hb, .tb, .li, .kv, .heat, svg")].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.left < cr.left - 1 || r.right > cr.right + 1); }).map((e) => (e as HTMLElement).className?.baseVal ?? (e as HTMLElement).className);
-      const cut = [...root.querySelectorAll(".box, .tile .fr, .kv .v, .in-mini h4, .scale")].filter((e) => (e as HTMLElement).scrollWidth > (e as HTMLElement).clientWidth + 1).map((e) => (e as HTMLElement).className);
+      const seen = (e: Element) => (e as HTMLElement).getClientRects().length > 0 && e.getBoundingClientRect().width > 0;
+      const name = (e: Element) => (e as HTMLElement).className?.baseVal ?? (e as HTMLElement).className ?? e.tagName;
+      const past = [...root.querySelectorAll(".box, .tile, .in-row, .in-notes p, .group-head, .hb, .tb, .li, .kv, .heat, svg")].filter((e) => { const r = e.getBoundingClientRect(); return seen(e) && (r.left < cr.left - 1 || r.right > cr.right + 1); }).map(name);
+      const cut = [...root.querySelectorAll(".box, .tile, .tile .fr, .bh, .kv .v, .scale")].filter((e) => seen(e) && (e as HTMLElement).scrollWidth > (e as HTMLElement).clientWidth + 1).map(name);
       const bad = text.match(/1970|NaN|undefined|null|Infinity|0h 60m|\b\d{3,}m\b|answered in 0s|longest 0m/g) ?? [];
-      return { text, past, cut, bad, sideways: c.scrollWidth > c.clientWidth + 1, boxes: root.querySelectorAll(".g12 > .box").length, tiles: root.querySelectorAll(".tile").length };
+      const rect = (e: Element) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+      const overlap = (a: any, b: any) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 1;
+      const tiles = [...root.querySelectorAll("#in-tiles > .tile")] as HTMLElement[];
+      const boxes = [...root.querySelectorAll(".in-row > .box")] as HTMLElement[];
+      const shownBoxes = boxes.filter((b) => !b.hidden && seen(b));
+      const title = (b: Element) => b.querySelector("h3")!.textContent!;
+      const pairs = (list: Element[]) => { const out: string[] = []; list.forEach((a, i) => list.slice(i + 1).forEach((b) => { if (overlap(rect(a), rect(b))) out.push(`${(a.querySelector("h3, .l") as HTMLElement).textContent} / ${(b.querySelector("h3, .l") as HTMLElement).textContent}`); })); return out; };
+      // A chart's drawing is placed absolutely in its .in-fit: it must stay inside its panel.
+      const spill = [...root.querySelectorAll(".in-fit > svg")].filter((s) => { if (!seen(s)) return false; const r = rect(s), b = rect(s.closest(".box")!); return r.r > b.r + 1 || r.b > b.b + 1; }).map((s) => title(s.closest(".box")!));
+      const rowsEl = root.querySelector(".in-rows")!, tilesEl = document.getElementById("in-tiles")!, notes = document.getElementById("in-notes")!;
+      return {
+        text, past, cut, bad, sideways: c.scrollWidth > c.clientWidth + 1,
+        tiles: tiles.length, labels: tiles.map((t) => t.querySelector(".l")!.textContent), n: tilesEl.dataset.n, tileBg: tiles.length ? getComputedStyle(tiles[0]).backgroundColor : "", tileGap: parseFloat(getComputedStyle(tilesEl).columnGap) || 0,
+        tileRects: tiles.map(rect), tilesBox: rect(tilesEl),
+        boxes: shownBoxes.length, rows: [...root.querySelectorAll(".in-row")].filter(seen).map((r) => ([...r.querySelectorAll(":scope > .box")] as HTMLElement[]).filter((b) => !b.hidden && seen(b)).map(title)),
+        // A row with no panel shown takes no room; one hidden panel takes none either.
+        emptyRows: [...root.querySelectorAll(".in-row")].filter((r) => !r.querySelector(":scope > .box:not([hidden])") && getComputedStyle(r).display !== "none").length,
+        hiddenSeen: boxes.filter((b) => b.hidden && seen(b)).map(title),
+        hidden: boxes.filter((b) => b.hidden).map(title),
+        boxRects: shownBoxes.map((b) => ({ title: title(b), ...rect(b) })), rowsBox: rect(rowsEl), rowsShown: seen(rowsEl),
+        overlaps: [...pairs(tiles), ...pairs(shownBoxes)], spill,
+        notes: [...notes.querySelectorAll("p")].map((p) => p.textContent!), solo: notes.classList.contains("solo"), notesShown: seen(notes),
+        basis: document.getElementById("in-basis")!.textContent!,
+        sparks: tiles.map((t) => t.querySelectorAll(".sp svg .col").length),
+        sparkNow: tiles.map((t) => t.querySelectorAll(".sp svg .in-bar.now").length),
+        changes: tiles.map((t) => t.querySelector(".d")!.textContent),
+        subs: tiles.map((t) => t.querySelector(".s")!.textContent), figures: tiles.map((t) => t.querySelector(".figure")!.textContent),
+      };
     });
+    type Looks = Awaited<ReturnType<typeof looks>>;
+    // The figures sit on the window, from the left, as many to a row as fit: each row starts at
+    // the left edge, its figures 32 px apart or more, and a row breaks only where the next figure
+    // wouldn't fit beside it, past the row's own gap. One to a row in the strip.
+    const tileLayout = (L: Looks, vw: number) => {
+      const rows: any[][] = [];
+      for (const r of [...L.tileRects].sort((a, b) => a.t - b.t || a.l - b.l)) { const row = rows.find((x) => Math.abs(x[0].t - r.t) <= 1); row ? row.push(r) : rows.push([r]); }
+      const left = rows.every((row) => Math.abs(row[0].l - L.tilesBox.l) <= 1);
+      const apart = rows.every((row) => row.every((r, i) => i === 0 || r.l - row[i - 1].r >= 31));
+      const full = vw <= 299 ? rows.every((row) => row.length === 1)
+        : rows.slice(0, -1).every((row, i) => { const next = rows[i + 1][0]; return row[row.length - 1].r + L.tileGap + (next.r - next.l) > L.tilesBox.r + 1; });
+      return { ok: left && apart && full, counts: rows.map((r) => r.length), left, apart, full };
+    };
+    // The rows a reply should show: the six rows in order, each with only its panels shown, and none empty.
+    const rowsFor = (L: Looks) => ROWS.map((r) => r.filter((t) => !L.hidden.includes(t))).filter((r) => r.length);
+    // The checks every state shares, in a window of width vw.
+    const layoutChecks = (L: Looks, vw: number, tag: string) => {
+      const t = tileLayout(L, vw);
+      ok(t.ok, `${tag}: the figures from the left, as many to a row as fit, apart (${t.counts.join("+")}, left ${t.left}, apart ${t.apart}, full ${t.full})`);
+      ok(!L.tiles || L.tileBg === "rgba(0, 0, 0, 0)", `${tag}: the figures sit on the window, with no panel (${L.tileBg})`);
+      ok(L.n === String(L.tiles), `${tag}: the figures' row knows how many there are (${L.n})`);
+      ok(!L.overlaps.length && !L.spill.length, `${tag}: no figure or panel overlaps another, no chart past its panel (${[...L.overlaps, ...L.spill].join("; ")})`);
+      ok(JSON.stringify(L.rows) === JSON.stringify(rowsFor(L)) && !L.emptyRows && !L.hiddenSeen.length, `${tag}: the rows in order, only the panels with something to show, no empty row (${L.rows.map((r) => r.join(" + ")).join(" | ")})`);
+      if (L.boxes) {
+        const first = L.boxRects[0];
+        ok(first.title === "Activity by hour" && Math.abs(first.w - L.rowsBox.w) <= 1 && first.t <= Math.min(...L.boxRects.map((b) => b.t)) + 0.5, `${tag}: Activity by hour is the first panel, across the width (${first.title}, ${Math.round(first.w)} of ${Math.round(L.rowsBox.w)})`);
+        // Side by side past 980 px, the row's panels as tall as each other; one under another below it.
+        const side = L.rows.every((row) => { const rs = L.boxRects.filter((b) => row.includes(b.title)); return vw > 980 ? rs.every((r) => Math.abs(r.t - rs[0].t) <= 1 && Math.abs(r.h - rs[0].h) <= 1) && Math.abs(rs.reduce((s, r) => s + r.w, 0) + (rs.length - 1) * 8 - L.rowsBox.w) <= 2 : rs.every((r) => Math.abs(r.w - L.rowsBox.w) <= 1); });
+        ok(side, `${tag}: ${vw > 980 ? "a row's panels side by side, as tall as each other, sharing its width" : "below 980 px, each panel across the width"}`);
+      }
+      // Every panel left out for having nothing is named in the notes, and none shown is.
+      const said = L.notes.join(" ");
+      const named = NAMED.filter((t) => L.hidden.includes(t)), wrong = NAMED.filter((t) => !L.hidden.includes(t) && new RegExp(`for .*${t}`).test(said));
+      ok((L.notes.some((p) => p.startsWith("Nothing to show yet.")) || named.every((t) => said.includes(t))) && !wrong.length, `${tag}: the notes name each panel left out and none shown (${L.notes.join(" / ") || "no notes"})`);
+      ok(!L.bad.length && !L.sideways && !L.past.length && !L.cut.length, `${tag}: reads well, nothing cut or past the window (${[...L.bad, ...L.past, ...L.cut].join(" ")})`);
+    };
     // Replies changed in the test, from the demo's own: tokens off, filling in, a short history.
     const doctor = (how: string) => (j: any) => {
       const zeroTok = () => { for (const k of ["out", "inp", "cacheWrite", "cacheRead"]) j.figures[k] = 0; j.blocks.out = j.blocks.out.map(() => 0); for (const t of j.time) t.tok = {}; j.top = []; for (const m of j.models) m.tok = [0, 0, 0, 0]; };
@@ -2362,18 +2469,25 @@ try {
           await page.selectOption("#in-range", r);
           if (r === "day") {
             await page.waitForSelector("#insights .regrow", { timeout: 3000 }).catch(() => {});
-            const morph = await page.evaluate(() => ({ regrow: document.querySelectorAll("#insights .regrow").length, entering: document.getElementById("insights")!.classList.contains("entering") }));
-            ok(morph.regrow >= 3 && !morph.entering, `${tag}: a range change grows the time charts again, without the entrance (${morph.regrow})`);
+            const morph = await page.evaluate(() => ({ regrow: [...document.querySelectorAll("#insights .regrow")].map((e) => e.id || e.querySelector("[id]")?.id), entering: document.getElementById("insights")!.classList.contains("entering") }));
+            ok(morph.regrow.length >= 3 && morph.regrow.includes("in-tiles") && !morph.entering, `${tag}: a range change grows the figures' bars and the time charts again, without the entrance (${morph.regrow.join(", ")})`);
           }
           await page.waitForSelector(`#insights[data-range="${r}"][data-settled="true"]`);
           await page.waitForTimeout(400);
         }
         const L = await looks(page);
-        const pick = await page.evaluate(() => document.querySelector("#insights .pick-text")!.textContent + "|" + document.getElementById("in-trendT")!.textContent + "|" + getComputedStyle(document.querySelector("#insights .hint")!).display);
-        ok(pick.startsWith(`${RANGES[r][0]}|${RANGES[r][1]}|`) && !pick.endsWith("none"), `${tag}, ${r}: the picker and the trends say the range (${pick})`);
-        ok(L.boxes === 12 && L.tiles === 5, `${tag}, ${r}: five figures and twelve panels (${L.tiles}, ${L.boxes})`);
-        ok(!L.sideways && !L.past.length && !L.cut.length, `${tag}, ${r}: nothing cut or past the window (${[...L.past, ...L.cut].join(" ")})`);
-        ok(!L.bad.length, `${tag}, ${r}: no empty or broken words (${L.bad.join(", ")})`);
+        const pick = await page.evaluate(() => [document.querySelector("#insights .pick-text")!.textContent, document.getElementById("in-needsby")!.textContent, getComputedStyle(document.querySelector("#insights .hint")!).display]);
+        ok(pick[0] === RANGES[r][0] && pick[1] === RANGES[r][3] && pick[2] !== "none", `${tag}, ${r}: the picker and the needs chart say the range (${pick.join(" | ")})`);
+        ok(L.basis.includes(`Changes compare with ${RANGES[r][1]}.`) && (!L.sparks.some(Boolean) || L.basis.includes(`Each small bar is ${RANGES[r][2]}, the last one in white.`)), `${tag}, ${r}: the words under the figures say what the change and the small bars mean (${L.basis})`);
+        // The demo, tokens on: five figures, Output tokens fourth, Plan used last.
+        ok(L.tiles === 5 && L.labels.join() === "Needed you,Waiting time,Working time,Output tokens,Plan used", `${tag}, ${r}: five figures (${L.labels.join(", ")})`);
+        // Its 60 days hold all 8 blocks of a day and of a week: 8 small bars, the last in white;
+        // a month's are 3 to 8, or none. Plan used has none.
+        const sp = L.sparks.filter(Boolean);
+        ok(L.sparks[4] === 0 && (r === "month" || sp.length >= 1) && sp.every((x) => x === sp[0]) && (r === "month" ? !sp.length || (sp[0] >= 3 && sp[0] <= 8) : sp[0] === 8) && L.sparkNow.filter(Boolean).length === sp.length, `${tag}, ${r}: small bars under the figures, one per counted range, the last in white (${L.sparks.join(",")})`);
+        if (r === "week") ok(L.boxes === 11 && !L.hidden.length && !L.notes.length && !L.notesShown, `${tag}, week: all eleven panels, and no notes (${L.boxes}; ${L.notes.join(" / ")})`);
+        else ok(L.boxes + L.hidden.length === 11 && L.boxes >= 8, `${tag}, ${r}: ${L.boxes} panels shown, ${L.hidden.join(", ") || "none"} left out`);
+        layoutChecks(L, size.width, `${tag}, ${r}`);
         await page.evaluate(() => document.getElementById("content")!.scrollTo({ top: 0 }));
         await shot(page, r);
       }
@@ -2386,12 +2500,12 @@ try {
       ok(chg.length >= 2 && chg.every((c) => c.side && c.tip && c.tip === c.label && /the 30 days before$/.test(c.tip) && (c.bg === "rgba(0, 0, 0, 0)" || c.bg === "transparent")), `${tag}: each change sits beside its figure, no container, in words (${chg.map((c) => c.tip).join("; ")})`);
       ok(chg.every((c) => (/good/.test(c.cls) ? c.color !== chg.find((x) => /bad/.test(x.cls))?.color : true)), `${tag}: better and worse are different colors`);
 
-      // Hover on each chart, in the accent, with its tooltip.
+      // Hover on each chart, in the accent, with its tooltip; the figures' small bars too.
       if (size.name !== "strip") {
         await page.selectOption("#in-range", "week");
         await page.waitForSelector('#insights[data-range="week"][data-settled="true"]');
         await page.waitForTimeout(300);
-        for (const [id, sel] of [["needs", ".col rect[data-tip]"], ["tokdays", ".col rect[data-tip]"], ["conc", ".col rect[data-tip]"], ["plan", ".col rect[data-tip]"], ["mini0", ".col rect[data-tip]"], ["heat", ".heat i"], ["ends", ".stack span"], ["projects", ".hb"], ["topsess", ".tb"], ["tasks", ".runs i"]]) {
+        for (const [id, sel] of [["needs", ".col rect[data-tip]"], ["tokdays", ".col rect[data-tip]"], ["conc", ".col rect[data-tip]"], ["plan", ".col rect[data-tip]"], ["tiles", ".sp .col rect[data-tip]"], ["heat", ".heat i"], ["ends", ".stack span"], ["projects", ".hb"], ["topsess", ".tb"], ["tasks", ".runs i"]]) {
           const el = page.locator(`#in-${id} ${sel}`).nth(1);
           await el.scrollIntoViewIfNeeded();
           const b = (await el.boundingBox())!;
@@ -2403,10 +2517,11 @@ try {
               accent: getComputedStyle(document.documentElement).getPropertyValue("--color-text-accent").trim() };
           }, id);
           ok(!!h.tip, `${tag}: pointing at ${id} shows its tooltip (${(h.tip ?? "").replace(/\n/g, " / ")})`);
+          if (id === "tiles") ok(/^\w{3} \d+ – \w{3} \d+\nNeeded you: \d+ times?$/.test(h.tip ?? ""), `${tag}: a figure's small bar says its week and its value (${(h.tip ?? "").replace(/\n/g, " / ")})`);
           if (h.band !== null) ok(h.band > 0, `${tag}: ${id}'s column lights in the accent`);
           if (h.xl !== null) ok(h.xl > 0, `${tag}: ${id} shows its guide line`);
-          if (id === "needs") ok(h.bar === "rgb(168, 168, 255)" || h.bar === h.accent, `${tag}: the bar pointed at turns the accent (${h.bar})`);
-          if (id === "needs" || id === "heat") await shot(page, `hover-${id}`);
+          if (id === "needs" || id === "tiles") ok(h.bar === "rgb(168, 168, 255)" || h.bar === h.accent, `${tag}: the ${id === "tiles" ? "small bar" : "bar"} pointed at turns the accent (${h.bar})`);
+          if (id === "needs" || id === "heat" || id === "tiles") await shot(page, `hover-${id}`);
         }
         await page.mouse.move(1, 1);
       }
@@ -2436,7 +2551,8 @@ try {
       ok(errors.length === 0, `${tag}: nothing errors (${errors.join(" | ").slice(0, 200)})`);
       await page.close();
 
-      // A brand-new install: an empty folder, Count tokens off as it ships.
+      // A brand-new install: an empty folder, Count tokens off as it ships. No panel at all: the
+      // notes are the view, on a panel of their own, under four figures with their empty words.
       {
         const p = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 2 });
         const errs = errorsOf(p);
@@ -2445,12 +2561,14 @@ try {
         await openInsights(p);
         const L = await looks(p);
         const today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" });
-        ok(L.text.includes(`Counting began ${today}.`), `${tag}, brand-new: counting began today (${today})`);
-        ok(/Output tokens\s*Off/.test(L.text) && (L.text.match(/Count tokens is off in Settings\./g) ?? []).length >= 4, `${tag}, brand-new: tokens say Off and the token panels say Count tokens is off`);
-        ok(L.text.includes("Nothing waited on you") && L.text.includes("No waits in this range") && L.text.includes("Nothing needed you in this range."), `${tag}, brand-new: no waits, said plainly`);
-        ok((L.text.match(/Nothing yet/g) ?? []).length >= 4 && L.text.includes("No reading yet") && L.text.includes("No scheduled tasks."), `${tag}, brand-new: empty panels say so, with no 0% bars`);
-        ok(await p.evaluate(() => document.querySelectorAll("#in-ends .stack, #in-effort .stack, #in-projects .hb").length === 0), `${tag}, brand-new: no empty bands or bars`);
-        ok(!L.bad.length && !L.sideways && !L.past.length && !L.cut.length, `${tag}, brand-new: reads well (${[...L.bad, ...L.past, ...L.cut].join(" ")})`);
+        ok(L.basis.includes(`Counting began ${today}.`) && !L.basis.includes("Each small bar"), `${tag}, brand-new: counting began today, and no small bars (${L.basis})`);
+        ok(L.tiles === 4 && L.labels.join() === "Needed you,Waiting time,Working time,Plan used" && !L.text.includes("Output tokens"), `${tag}, brand-new: four figures, no tokens figure (${L.labels.join(", ")})`);
+        ok(L.figures.join("|") === "0|None|0m|—" && L.subs.join("|") === "Nothing waited on you|No waits in this range|No sessions worked|No reading yet", `${tag}, brand-new: each figure says it has nothing yet (${L.figures.join("|")}; ${L.subs.join("|")})`);
+        ok(!L.sparks.some(Boolean) && !L.changes.some(Boolean), `${tag}, brand-new: no small bars and no change`);
+        ok(L.boxes === 0 && L.hidden.length === 11 && !L.rowsShown, `${tag}, brand-new: no panel at all, and the rows take no room (${L.boxes})`);
+        ok(L.solo && L.notesShown && L.notes.join("\n") === ["Nothing to show yet. Insights fills in as your sessions work.", TOKENS_OFF, "No plan reading yet. The status line or the plugin saves one as you work.", "No scheduled tasks."].join("\n"),
+          `${tag}, brand-new: the notes on a panel of their own, one line for each thing missing (${L.notes.join(" / ")})`);
+        layoutChecks(L, size.width, `${tag}, brand-new`);
         await shot(p, "empty");
         ok(errs.length === 0, `${tag}, brand-new: nothing errors (${errs.join(" | ").slice(0, 200)})`);
         await p.close();
@@ -2464,28 +2582,57 @@ try {
         p.on("request", (r: any) => { if (r.url().includes("/api/insights")) reads++; });
         await p.goto(base + "/");
         await p.waitForSelector("#week .card");
+        await p.evaluate(() => localStorage.setItem("csm-insights-range", "week"));
         await openInsights(p);
         const L = await looks(p);
-        if (how === "off") ok(/Output tokens\s*Off/.test(L.text) && (L.text.match(/Count tokens is off in Settings\./g) ?? []).length >= 4 && !(await p.evaluate(() => document.querySelector("#in-tokdays svg, #in-topsess .tb"))), `${tag}, tokens off: Off, and one line in each token panel`);
+        const tokHidden = TOKEN_PANELS.every((t) => L.hidden.includes(t));
+        if (how === "off") {
+          ok(L.tiles === 4 && !L.labels.includes("Output tokens") && !L.text.includes("Output tokens"), `${tag}, tokens off: no tokens figure, four in one row's worth (${L.labels.join(", ")})`);
+          ok(tokHidden && !L.rows.some((r) => r.some((t) => TOKEN_PANELS.includes(t))) && L.boxes === 8, `${tag}, tokens off: the three token panels and their row are gone, eight panels left (${L.boxes})`);
+          ok(L.notes.join("\n") === TOKENS_OFF && !L.solo, `${tag}, tokens off: one quiet line says so (${L.notes.join(" / ")})`);
+        }
         if (how === "filling") {
-          ok((L.text.match(/Filling in from your transcripts…/g) ?? []).length >= 2, `${tag}, filling: the token panels say they're filling in`);
+          const k = L.labels.indexOf("Output tokens");
+          ok(k === 3 && L.subs[k] === FILLING && L.figures[k] === "0" && !L.changes[k] && !L.sparks[k] && (L.text.match(/Filling in from your transcripts…/g) ?? []).length === 1, `${tag}, filling: the tokens figure says it's filling in, with no change and no small bars (${L.subs[k]})`);
+          ok(tokHidden && L.boxes === 8 && !L.notes.some((p) => /tokens/i.test(p)), `${tag}, filling: the token panels wait, with no line about tokens (${L.boxes}; ${L.notes.join(" / ") || "no notes"})`);
           await p.waitForTimeout(5600);
           ok(reads >= 2, `${tag}, filling: read again within 5 s (${reads})`);
         }
         if (how === "short") {
           const since = await p.evaluate(() => fetch("/api/insights?range=week").then((r) => r.json()).then((j) => j.since));
           const words = `Counting began ${new Date(since).toLocaleDateString("en-US", { month: "short", day: "numeric" })}.`;
-          ok(L.text.includes(words), `${tag}, short history: ${words}`);
-          const empties = await p.evaluate(() => ({ trends: document.querySelectorAll("#in-trends .nobar").length, time: document.querySelectorAll("#in-needs .nobar").length, tips: [...document.querySelectorAll("#in-trends [data-tip]")].filter((e) => (e as HTMLElement).dataset.tip!.includes("Before counting began")).length }));
-          ok(empties.trends >= 8 && empties.tips >= 8 && empties.time >= 1, `${tag}, short history: blocks and days before counting began are drawn empty, not as zero (${JSON.stringify(empties)})`);
-          ok(!(await p.evaluate(() => [...document.querySelectorAll("#insights .tile .d")].some((d) => d.textContent))), `${tag}, short history: no change while the block before started before counting`);
+          ok(L.basis.includes(words), `${tag}, short history: ${words} (${L.basis})`);
+          ok(!L.sparks.some(Boolean) && !L.basis.includes("Each small bar"), `${tag}, short history: under three counted ranges, no small bars under the figures (${L.sparks.join(",")})`);
+          const empties = await p.evaluate(() => ({ time: document.querySelectorAll("#in-needs .nobar").length, tips: [...document.querySelectorAll("#in-needs [data-tip]")].filter((e) => (e as HTMLElement).dataset.tip!.includes("Before counting began")).length }));
+          ok(empties.time >= 1 && empties.tips >= 1, `${tag}, short history: days before counting began are drawn empty, not as zero (${JSON.stringify(empties)})`);
+          ok(!L.changes.some(Boolean), `${tag}, short history: no change while the block before started before counting`);
         }
-        ok(!L.bad.length && !L.sideways && !L.past.length && !L.cut.length, `${tag}, ${how}: reads well (${[...L.bad, ...L.past, ...L.cut].join(" ")})`);
+        layoutChecks(L, size.width, `${tag}, ${how}`);
         await p.evaluate(() => document.getElementById("content")!.scrollTo({ top: 0 }));
         await shot(p, how);
         ok(errs.length === 0, `${tag}, ${how}: nothing errors (${errs.join(" | ").slice(0, 200)})`);
         await p.close();
       }
+    }
+
+    // A middle width, 1000 px: the demo's five figures as many to a row as fit; with tokens off,
+    // its four in one row.
+    for (const how of ["", "off"]) {
+      const tag = `insights, 1000 px${how ? ", tokens off" : ""}`;
+      const p = await browser.newPage({ viewport: { width: 1000, height: 800 }, deviceScaleFactor: 2 });
+      const errs = errorsOf(p);
+      if (how) await routeDoctored(p, how);
+      await p.goto(base + "/");
+      await p.waitForSelector("#week .card");
+      await p.evaluate(() => localStorage.setItem("csm-insights-range", "week"));
+      await openInsights(p);
+      const L = await looks(p);
+      const t = tileLayout(L, 1000);
+      ok(how ? t.counts.join() === "4" : t.ok, `${tag}: the figures ${how ? "in one row" : "as many to a row as fit"} (${t.counts.join("+")})`);
+      layoutChecks(L, 1000, tag);
+      await p.screenshot({ path: join(OUT, `mid-insights${how ? "-off" : ""}.png`) });
+      ok(errs.length === 0, `${tag}: nothing errors (${errs.join(" | ").slice(0, 200)})`);
+      await p.close();
     }
 
     // In the app: its toolbar's setView opens Insights, the page says which view to the app, and a reply that comes
@@ -2511,24 +2658,81 @@ try {
       await page.selectOption("#in-range", "month");
       await page.waitForSelector('#insights[data-range="month"][data-settled="true"]');
       await page.waitForTimeout(1800);
-      ok(await page.evaluate(() => document.getElementById("insights")!.dataset.range === "month" && document.getElementById("in-trendT")!.textContent === "Last 240 days"), "insights: a reply that comes back after a newer one is dropped");
+      // A late day reply would have drawn the needs chart every 3 hours and 24-hour words under the figures.
+      const st = await page.evaluate(() => [document.getElementById("insights")!.dataset.range, document.querySelector("#insights .pick-text")!.textContent, document.getElementById("in-needsby")!.textContent, document.getElementById("in-basis")!.textContent]);
+      ok(st[0] === "month" && st[1] === "last 30 days" && st[2] === "By day" && st[3]!.includes("the 30 days before") && !st[3]!.includes("24 hours"), `insights: a reply that comes back after a newer one is dropped (${st.join(" | ")})`);
       ok(errors.length === 0, `insights, in the app: nothing errors (${errors.join(" | ").slice(0, 200)})`);
       await page.close();
     }
-    // A working card's plan: the step it's on breathes in a lighter blue than a done step, at
-    // the same height, so it never reads as done; under Reduce Motion it rests in that blue.
+    // A working card's plan: each step where it is, all 4 px tall with 2 px corners on the same
+    // middle. The step it's on is a lighter blue than a done one, breathing; under Reduce Motion
+    // it rests in that blue. The
+    // track is --color-fill-strong, and a step left for later looks like any step to do, with
+    // the bar's tooltip naming it. The demo's --edge plans out of order: cpippp and cicpp.
+    const barOf = (c: any) => c.evaluate((el: HTMLElement) => {
+      const probe = (v: string) => { const p = document.createElement("span"); p.style.background = v; document.body.appendChild(p); const bg = getComputedStyle(p).backgroundColor; p.remove(); return bg; };
+      return {
+        cls: el.className, tip: el.querySelector(".bar")?.getAttribute("title") ?? "",
+        segs: ([...el.querySelectorAll(".bar .segs span")] as HTMLElement[]).map((s) => { const cs = getComputedStyle(s), r = s.getBoundingClientRect(); return { cls: s.className, bg: cs.backgroundColor, h: cs.height, rad: cs.borderTopLeftRadius, mid: (r.top + r.bottom) / 2, anim: cs.animationName }; }),
+        strong: probe("var(--color-fill-strong)"), fill: probe("var(--color-fill)"), onNeeds: probe("var(--color-on-needs)"), nowNeeds: probe("color-mix(in srgb, var(--color-on-needs) 55%, transparent)"),
+      };
+    });
+    const PLAN = "Fix the flaky checkout test", SKIPPED = "Tidy the onboarding emails", BACK = "Speed up the image uploads";
+    const want = (steps: string) => [...steps].map((m) => (m === "c" ? "on" : m === "i" ? "now" : "")).join(",");
     for (const still of [false, true]) {
-      const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, reducedMotion: still ? "reduce" : "no-preference" });
-      await page.goto(base + "/");
-      await page.waitForSelector("#week .card.working .bar .segs span.now");
-      const m = await page.evaluate(() => {
-        const segs = document.querySelector("#week .card.working .bar .segs")!;
-        const st = (sel: string) => { const cs = getComputedStyle(segs.querySelector(sel)!); return { bg: cs.backgroundColor, h: cs.height, anim: cs.animationName }; };
-        return { on: st("span.on"), now: st("span.now") };
-      });
       const tag = still ? "plan bar, Reduce Motion" : "plan bar";
-      ok(m.now.bg === "rgb(160, 181, 252)" && m.now.bg !== m.on.bg && m.now.h === m.on.h, `${tag}: the step it's on is a lighter blue than a done step, at the same height (${JSON.stringify(m)})`);
-      ok(m.now.anim === (still ? "none" : "step-wide"), `${tag}: it ${still ? "rests" : "breathes"} (${m.now.anim})`);
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, reducedMotion: still ? "reduce" : "no-preference" });
+      await page.goto(base + "/");
+      for (const t of [PLAN, SKIPPED, BACK]) await card(page, t).locator(".bar .segs span.now").waitFor({ timeout: 10_000 });
+      await settle(page);
+      const m = await barOf(card(page, PLAN));
+      const on = m.segs.find((s: any) => s.cls === "on")!, now = m.segs.find((s: any) => s.cls === "now")!, todo = m.segs.find((s: any) => s.cls === "")!;
+      ok(/\bworking\b/.test(m.cls) && want("ccipp") === m.segs.map((s: any) => s.cls).join(","), `${tag}: the checkout plan draws done, done, on it, to do, to do (${m.segs.map((s: any) => s.cls || "plain").join(", ")})`);
+      ok(now.h === "4px" && now.rad === "2px" && on.h === "4px" && todo.h === "4px" && on.rad === "2px" && Math.abs(now.mid - on.mid) <= 0.5 && Math.abs(todo.mid - on.mid) <= 0.5,
+        `${tag}: every step 4 px on the same middle (${now.h}/${now.rad} against ${on.h}/${on.rad}, middles ${now.mid}, ${on.mid})`);
+      ok(now.bg === "rgb(160, 181, 252)" && now.bg !== on.bg, `${tag}: the step it's on is a lighter blue than a done step (${now.bg} against ${on.bg})`);
+      ok(todo.bg === m.strong && m.strong !== m.fill, `${tag}: a step to do is on the stronger track, --color-fill-strong (${todo.bg}, fill ${m.fill})`);
+      ok(now.anim === (still ? "none" : "step-wide"), `${tag}: it ${still ? "rests" : "breathes"} (${now.anim})`);
+      // Out of order, each step where it is.
+      const sk = await barOf(card(page, SKIPPED)), bk = await barOf(card(page, BACK));
+      ok(sk.segs.map((s: any) => s.cls).join(",") === want("cpippp"), `${tag}: a plan that skipped step 2 draws on, plain, now, plain, plain, plain (${sk.segs.map((s: any) => s.cls || "plain").join(", ")})`);
+      ok(sk.segs[1].bg === sk.segs[3].bg && sk.segs[1].h === sk.segs[3].h && sk.segs[1].bg === m.strong, `${tag}: the step left for later looks like any step to do (${sk.segs[1].bg}, ${sk.segs[1].h})`);
+      ok(sk.tip === "Plan: 1 of 6 steps done, now on step 3; step 2 left for later", `${tag}: its tooltip names the step left for later (${sk.tip})`);
+      ok(bk.segs.map((s: any) => s.cls).join(",") === want("cicpp"), `${tag}: a plan that went back to step 2 draws on, now, on, plain, plain (${bk.segs.map((s: any) => s.cls || "plain").join(", ")})`);
+      // Step 2 is the one it's on, so nothing is behind: no step left for later.
+      ok(bk.tip === "Plan: 2 of 5 steps done, now on step 2", `${tag}: its tooltip names no step left for later, as none is (${bk.tip})`);
+      ok(sk.segs[2].h === "4px" && bk.segs[1].h === "4px" && sk.segs[2].anim === now.anim && bk.segs[1].anim === now.anim, `${tag}: out of order, the step it's on keeps the same height and ${still ? "rests" : "breathes"}`);
+      if (!still) for (const [t, f] of [[PLAN, "plan-bar"], [SKIPPED, "plan-bar-skipped"], [BACK, "plan-bar-back"]]) await card(page, t).screenshot({ path: join(OUT, `${f}.png`) });
+      await page.close();
+    }
+    // On an amber card, in its ink: done steps in it, the one it's on lighter and still taller,
+    // the rest a faint black. And from a changed state, through a stand-in for the stream: two
+    // steps left for later named together, and a plan from a server that sends no steps, drawn
+    // done ones first and then the one it's on.
+    {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      await page.addInitScript(() => { (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; }; });
+      await page.goto(base + "/");
+      await page.waitForFunction(() => (window as any).__es?.onmessage);
+      await page.evaluate(() => (window as any).__es.onopen?.());
+      const st = (await (await fetch(`${base}/api/state`)).json()) as any;
+      const by = (t: string) => st.sessions.find((x: any) => x.title === t);
+      Object.assign(by(PLAN), { status: "waiting", needsYou: true });
+      by(BACK).plan = { done: 1, total: 5, current: "Test on a phone", index: 4, steps: "cppip" };
+      delete by(SKIPPED).plan.steps; // done 1, on step 3: c, p, i, p, p, p
+      await page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify({ ...st, now: Date.now() }));
+      await card(page, PLAN).locator(".bar .segs span.now").waitFor();
+      await page.waitForFunction((t: string) => [...document.querySelectorAll("#week .card")].some((c) => c.querySelector(".title")?.textContent?.includes(t) && c.classList.contains("waiting")), PLAN);
+      await settle(page);
+      const a = await barOf(card(page, PLAN));
+      const on = a.segs.find((s: any) => s.cls === "on")!, now = a.segs.find((s: any) => s.cls === "now")!, todo = a.segs.find((s: any) => s.cls === "")!;
+      ok(/\bwaiting\b/.test(a.cls) && !/\bstale\b/.test(a.cls) && on.bg === a.onNeeds && now.bg === a.nowNeeds && now.bg !== on.bg && todo.bg === "rgba(0, 0, 0, 0.2)",
+        `plan bar, amber card: done steps in its ink, the one it's on lighter, the rest a faint black (${on.bg}, ${now.bg}, ${todo.bg})`);
+      ok(now.h === "4px" && on.h === "4px" && Math.abs(now.mid - on.mid) <= 0.5 && now.anim === "none", `plan bar, amber card: the step it's on at the same height, and rests (${now.h}, ${on.h}, ${now.anim})`);
+      await card(page, PLAN).screenshot({ path: join(OUT, "plan-bar-amber.png") });
+      const two = await barOf(card(page, BACK)), old = await barOf(card(page, SKIPPED));
+      ok(two.segs.map((s: any) => s.cls).join(",") === want("cppip") && two.tip === "Plan: 1 of 5 steps done, now on step 4; steps 2, 3 left for later", `plan bar: two steps left for later, named together (${two.tip})`);
+      ok(old.segs.map((s: any) => s.cls).join(",") === want("cpippp") && old.tip === "Plan: 1 of 6 steps done, now on step 3; step 2 left for later", `plan bar: with no steps from the server, done ones first, then the one it's on (${old.segs.map((s: any) => s.cls || "plain").join(", ")}; ${old.tip})`);
       await page.close();
     }
     // Reduce Motion: the entrance and a range change only fade.
@@ -2540,22 +2744,23 @@ try {
       await page.evaluate(() => (document.querySelector('[data-view="insights"]') as HTMLElement).click());
       await page.waitForSelector("#insights.entering");
       // The design system stops every animation there; Insights fades in by a transition instead.
-      const enter = await page.evaluate(() => ({ tile: getComputedStyle(document.querySelector("#insights .tile")!).animationName, bar: getComputedStyle(document.querySelector("#insights svg .in-bar")!).animationName, fade: (document.querySelector("#insights .in-main") as HTMLElement).style.transition }));
-      ok(enter.tile === "none" && enter.bar === "none" && /opacity/.test(enter.fade), `insights, Reduce Motion: the entrance only fades (${JSON.stringify(enter)})`);
+      const enter = await page.evaluate(() => ({ tile: getComputedStyle(document.querySelector("#insights .tile")!).animationName, box: getComputedStyle(document.querySelector("#insights .in-row > .box:not([hidden])")!).animationName, bar: getComputedStyle(document.querySelector("#insights .in-row svg .in-bar")!).animationName, spark: getComputedStyle(document.querySelector("#insights .tile .sp .in-bar")!).animationName, fade: (document.querySelector("#insights .in-main") as HTMLElement).style.transition }));
+      ok(enter.tile === "none" && enter.box === "none" && enter.bar === "none" && enter.spark === "none" && /opacity/.test(enter.fade), `insights, Reduce Motion: the entrance only fades (${JSON.stringify(enter)})`);
       await page.waitForSelector('#insights[data-settled="true"]');
       await page.selectOption("#in-range", "day");
-      await page.waitForSelector("#insights .regrow");
-      const change = await page.evaluate(() => ({ svg: (document.querySelector("#insights .regrow svg") as HTMLElement).style.transition, bar: getComputedStyle(document.querySelector("#insights .regrow svg .in-bar")!).animationName, band: getComputedStyle(document.querySelector("#insights .stack > span")!).transitionDuration }));
-      ok(/opacity/.test(change.svg) && change.bar === "none" && /^0s/.test(change.band), `insights, Reduce Motion: a range change only fades (${JSON.stringify(change)})`);
+      await page.waitForSelector("#insights .in-row .regrow, #insights .in-row > .box.regrow");
+      const change = await page.evaluate(() => ({ svg: (document.querySelector("#insights .in-row > .box.regrow svg") as HTMLElement).style.transition, spark: (document.querySelector("#insights .tiles.regrow .sp svg") as HTMLElement | null)?.style.transition ?? "none there", bar: getComputedStyle(document.querySelector("#insights .regrow svg .in-bar")!).animationName, band: getComputedStyle(document.querySelector("#insights .stack > span")!).transitionDuration }));
+      ok(/opacity/.test(change.svg) && /opacity/.test(change.spark) && change.bar === "none" && /^0s/.test(change.band), `insights, Reduce Motion: a range change only fades (${JSON.stringify(change)})`);
       await page.close();
-      // With motion: the entrance once, panels rising and bars growing.
+      // With motion: the entrance once, figures and panels rising and bars growing.
       const moving = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
       await moving.goto(base + "/");
       await moving.waitForSelector("#week .card");
+      await moving.evaluate(() => localStorage.setItem("csm-insights-range", "week"));
       await moving.evaluate(() => (document.querySelector('[data-view="insights"]') as HTMLElement).click());
       await moving.waitForSelector("#insights.entering");
-      const m = await moving.evaluate(() => ({ tile: getComputedStyle(document.querySelector("#insights .tile")!).animationName, bar: getComputedStyle(document.querySelector("#insights svg .in-bar")!).animationName, heat: getComputedStyle(document.querySelector("#insights .heat i")!).animationName }));
-      ok(m.tile === "in-rise" && m.bar === "in-grow" && m.heat === "in-fade", `insights: the entrance raises the panels, grows the bars and fades the hours in (${JSON.stringify(m)})`);
+      const m = await moving.evaluate(() => ({ tile: getComputedStyle(document.querySelector("#insights .tile")!).animationName, box: getComputedStyle(document.querySelector("#insights .in-row > .box:not([hidden])")!).animationName, bar: getComputedStyle(document.querySelector("#insights .in-row svg .in-bar")!).animationName, spark: getComputedStyle(document.querySelector("#insights .tile .sp .in-bar")!).animationName, heat: getComputedStyle(document.querySelector("#insights .heat i")!).animationName }));
+      ok(m.tile === "in-rise" && m.box === "in-rise" && m.bar === "in-grow" && m.spark === "in-grow" && m.heat === "in-fade", `insights: the entrance raises the figures and panels, grows the bars and fades the hours in (${JSON.stringify(m)})`);
       await moving.close();
     }
     } finally {

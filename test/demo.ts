@@ -100,7 +100,7 @@ const loginFix = asksWithAnswers("Fix the login redirect loop", "web-app", now -
   "The redirect now keeps the original page, with a test for each sign-in path.",
   "The fix is ready on its branch. Commit it?", [{ l: "Commit", a: "commit" }, { l: "Not now" }], true);
 // No mod in this one: its answers open the session.
-asksWithAnswers("Rename the image folders", "media", now - 12 * MIN,
+const renameRun = asksWithAnswers("Rename the image folders", "media", now - 12 * MIN,
   "Renamed 38 folders to the new pattern. Nothing links to them by path any more.",
   "Should I keep the old folder names as redirects?", [{ l: "Keep redirects" }, { l: "Drop them" }], false);
 
@@ -308,6 +308,21 @@ runOf(finished("Sunday backup check", project("infra"), backupAt + 9 * MIN, "All
   "backup-check", "Sunday backup check", project("infra"), backupAt);
 
 if (EDGE) {
+  // Two plans taken out of order: one skipped step 2 to work on step 3 (step 2 left for later,
+  // outlined); one went back to step 2 after finishing step 3.
+  for (const [title, items, tool] of [
+    ["Tidy the onboarding emails", ["completed", "pending", "in_progress", "pending", "pending", "pending"], "Check the links in the welcome email"],
+    ["Speed up the image uploads", ["completed", "in_progress", "completed", "pending", "pending"], "Resize the thumbnails before upload"],
+  ] as const) {
+    s = id();
+    ev(s, now - 9 * MIN, { ev: "UserPromptSubmit", prompt: title, cwd: project("web-app") });
+    ev(s, now - 8 * MIN, {
+      ev: "PreToolUse", tool: "mcp__ccd_turn__update_plan", cwd: project("web-app"),
+      x: { items: items.map((st, i) => ({ c: ["Read how it works today", "Write the new copy", "Fix the broken links", "Test on a phone", "Send it for review", "Turn it on"][i], s: st })) },
+    });
+    ev(s, now - 30_000, { ev: "PreToolUse", tool: "Bash", d: tool, cwd: project("web-app") });
+  }
+
   // A session in a terminal that asked another model for advice: only its model and the
   // advisor's chip on its card (O, a round letter). Rows with IDs and models only.
   s = id();
@@ -651,6 +666,21 @@ const CLOUD_DEMO = EDGE && !GIF && !ANATOMY;
 const web = join(dir, "claude-web");
 mkdirSync(web, { recursive: true });
 if (CLOUD_DEMO) writeCache(web, madeUpCache(Date.now()));
+
+// Each session's permission mode, as the hook writes it on every event: most in the usual one
+// (Ask, or Bypass with --bypass), a few in another, so the cards show the mode only on those.
+const USUAL_PM = args.includes("--bypass") ? "bypassPermissions" : "default";
+const PM = new Map<string, string>([
+  [renameRun, USUAL_PM === "default" ? "bypassPermissions" : "default"],
+  [loginFix, "acceptEdits"],
+  [checkout, "auto"],
+  [auditRun, "plan"],
+]);
+writeFileSync(log, readFileSync(log, "utf8").split("\n").map((l) => {
+  if (!l) return l;
+  const e = JSON.parse(l);
+  return JSON.stringify({ ...e, pm: e.pm ?? PM.get(e.sid) ?? USUAL_PM });
+}).join("\n"));
 
 const server = Bun.spawn(["bun", join(import.meta.dir, "..", "server.ts")], {
   env: {

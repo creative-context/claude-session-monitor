@@ -14,7 +14,7 @@ import { bumpView, onBump, sessions, version } from "./src/state.ts";
 import { hydrate, checkAppAsks } from "./src/session.ts";
 import { makePluginKey } from "./src/keys.ts";
 import { pump, replay, savePosition } from "./src/log.ts";
-import { checkProcesses, checkQuietTurns, checkRelayed, checkTurns, relinkRelays } from "./src/turns.ts";
+import { checkHandoffs, checkProcesses, checkQuietTurns, checkRelayed, checkTurns, relinkRelays } from "./src/turns.ts";
 import { backfillWorked, db, forgetOld, history, loadRecent, openDatabase, persist, setPin } from "./src/db.ts";
 import { readDesktopSessions } from "./src/desktop.ts";
 import { scanAllAgents } from "./src/agents.ts";
@@ -254,6 +254,7 @@ export function start() {
       safe("checkTurns", checkTurns)(); // sessions that ended while the server was off
       safe("relinkRelays", relinkRelays)(); // which of them pass on another session's question
       safe("checkRelayed", checkRelayed)(); // and which of those were answered meanwhile
+      safe("checkHandoffs", checkHandoffs)(); // and which steps handed to another session are there now
       safe("persist", persist)();
       // Cloud sessions, only with the app's setting on: the cache's files looked at now and every
       // CLOUD_EVERY_MS, read again only when one changed.
@@ -296,6 +297,7 @@ export function start() {
       [1, "checkQuietTurns", checkQuietTurns],
       [1, "checkAppAsks", () => checkAppAsks()], // what the Claude app asks in its own dialog or card
       [1, "checkRelayed", checkRelayed],
+      [1, "checkHandoffs", checkHandoffs], // a step handed to another session: there now, or back here
       [1, "scanAllAgents", scanAllAgents],
       [1, "scanAdvisors", scanAdvisors], // turning the advisor on or off has no hook event
       [1, "checkTurns", checkTurns], // in case a timeout was missed

@@ -213,8 +213,8 @@ const tp15 = transcript("t15.jsonl", [
   { type: "user", message: { content: "Draft the email" } },
   said("Quedó el borrador.\n\nSolo me falta saber si lo publicas tú o si lo publico yo. Con un \"publícalo\" lo subo."),
 ]);
-ev(id(15), { ev: "UserPromptSubmit", prompt: "Draft the email", tp: tp15 });
-ev(id(15), { ev: "Stop", tp: tp15 });
+ev(id(15), { ev: "UserPromptSubmit", prompt: "Draft the email", tp: tp15, pm: "default" });
+ev(id(15), { ev: "Stop", tp: tp15, pm: "plan" }); // its permission mode: the last event's
 
 // 16. A courtesy closing is not a request
 const tp16 = transcript("t16.jsonl", [
@@ -442,6 +442,74 @@ for (const [n, other, answered, close] of [
   }));
 }
 
+// 720–736. A turn that hands your next step to another session: it sends that session a message,
+// and what it asks of you names it, by a link's words or its exact title, short as it may be.
+// The step is there while that session works on it or asks you, and while the message hasn't
+// reached it (half an hour); once that session asks you, or you write to it, this turn is done
+// for good; if it stops without asking, the step is back here. 720 → 721 Shed still works on
+// it. 722 → 723 Kiln (the app's note asks, the closing doesn't) stopped without asking.
+// 724 → 725 Loom asked you. 726 names Tide (727) but sent no message: it asks, its card shows
+// the link's words. 728 sent a message and names no session: it asks. 729 → 730 Wharf hasn't
+// got the message yet. 731 names a session only the Claude app knows (Lantern): it asks. 733 names
+// Wharf, but its message went to Reef (734): it asks. 735 → 736 Mast stopped without asking,
+// then you wrote to it: done here for good.
+{
+  const at = Date.now() - 5 * 60_000;
+  const appFile = (n: number, title: string, extra: object = {}) => writeFileSync(join(appDir, `local_${id(n)}.json`), JSON.stringify({
+    sessionId: `local_${id(n)}`, cliSessionId: id(n), title, originCwd: "/tmp/demo", createdAt: at - 60_000, lastActivityAt: at + 20_000, ...extra,
+  }));
+  const handsOff = (n: number, prompt: string, close: string, sends = true) => {
+    const tp = transcript(`t${n}.jsonl`, [said(close)]);
+    ev(id(n), { ev: "UserPromptSubmit", prompt, tp, t: at });
+    if (sends) {
+      ev(id(n), { ev: "PreToolUse", tool: "SendMessage", tp, t: at + 10_000 });
+      ev(id(n), { ev: "PostToolUse", tool: "SendMessage", tp, t: at + 10_500 });
+    }
+    ev(id(n), { ev: "Stop", tp, t: at + 20_000 });
+  };
+  const gets = (n: number, from: number, t: number) =>
+    ev(id(n), { ev: "UserPromptSubmit", prompt: `<cross-session-message from="local_${id(from)}" from-name="Session ${from}"> Here is the list for you.`, t });
+  for (const [n, title] of [[721, "Shed"], [723, "Kiln"], [725, "Loom"], [727, "Tide"], [730, "Wharf"], [734, "Reef"], [736, "Mast"]] as const) {
+    appFile(n, title);
+    ev(id(n), { ev: "UserPromptSubmit", prompt: "Get ready", t: at - 120_000 });
+    ev(id(n), { ev: "Stop", t: at - 110_000 });
+  }
+  appFile(720, "Bake sale 720");
+  handsOff(720, "Send the order on", "The order is with Shed now.\n\nApprove it in [Shed](#local_ab12cd) once it shows the totals.");
+  gets(721, 720, at + 15_000); // and it's still working on it
+  appFile(722, "Pottery 722", { lastTurnEdgeAt: at + 20_000, lastAssistantUuid: "u-last",
+    postTurnSummary: { status_category: "blocked", needs_action: "pick a glaze once Kiln posts the samples", summarizes_uuid: "u-last" } });
+  handsOff(722, "Send the glazes on", "Kiln has the glaze samples.");
+  gets(723, 722, at + 30_000);
+  ev(id(723), { ev: "Stop", t: at + 40_000, tp: transcript("t723.jsonl", [said("Saved the samples to the shared folder.")]) });
+  appFile(724, "Weaving 724");
+  handsOff(724, "Send the threads on", "Loom has the thread samples now. Pick one in Loom when they're up.");
+  gets(725, 724, at + 15_000);
+  ev(id(725), { ev: "Stop", t: at + 40_000, tp: transcript("t725.jsonl", [said("Two weaves are ready. Which one goes first?")]) });
+  appFile(726, "Records 726");
+  handsOff(726, "Check the records", "Check the tide chart in [Tide](#local_9f8e) and tell me if we sail.", false);
+  appFile(728, "Notes 728");
+  handsOff(728, "Pass the notes on", "Wharf has the notes. Should I push the changes?");
+  appFile(729, "Harbor 729");
+  handsOff(729, "Send the map on", "The route map is with Wharf. Pick one in Wharf before noon.");
+  appFile(731, "Covers 731");
+  // Lantern: a session only the Claude app knows, too old to be loaded.
+  writeFileSync(join(appDir, `local_${id(732)}.json`), JSON.stringify({
+    sessionId: `local_${id(732)}`, cliSessionId: id(732), title: "Lantern", originCwd: "/tmp/demo",
+    createdAt: at - 12 * 86_400_000, lastActivityAt: at - 11 * 86_400_000,
+  }));
+  handsOff(731, "Send the covers on", "Pick the cover in Lantern before noon.");
+  appFile(733, "Photos 733");
+  handsOff(733, "Send the photos on", "Reef has the photos. Pick one in Wharf before noon.");
+  gets(734, 733, at + 15_000);
+  appFile(735, "Crates 735");
+  handsOff(735, "Send the crates on", "Mast has the crate list. Confirm it in Mast before we load.");
+  gets(736, 735, at + 15_000);
+  ev(id(736), { ev: "Stop", t: at + 25_000, tp: transcript("t736.jsonl", [said("Saved the crate list.")]) });
+  ev(id(736), { ev: "UserPromptSubmit", prompt: "Load the blue crates first", t: at + 60_000 });
+  ev(id(736), { ev: "Stop", t: at + 70_000 });
+}
+
 // 417. A session only the Claude app knows (no event here), with an accented title.
 writeFileSync(join(appDir, `local_${id(417)}.json`), JSON.stringify({
   sessionId: `local_${id(417)}`, cliSessionId: id(417), title: "Revisión del año 417", originCwd: "/tmp/demo",
@@ -583,6 +651,15 @@ ev(id(22), { ev: "UserPromptSubmit", prompt: "Ship it" });
 ev(id(22), { ev: "PreToolUse", tool: "mcp__ccd_turn__update_plan", x: { items: [{ c: "Build", s: "completed" }, { c: "Ship", s: "completed" }] } });
 ev(id(22), { ev: "Stop" });
 ev(id(22), { ev: "UserPromptSubmit", prompt: "And one more thing" });
+
+// 700–701. A plan taken out of order: each step keeps its place. 700 leaves step 2 for later
+// to work on step 3; 701 then goes back to step 2 with step 3 done.
+for (const n of [700, 701]) {
+  ev(id(n), { ev: "UserPromptSubmit", prompt: "Tidy the garden shed" });
+  ev(id(n), { ev: "PreToolUse", tool: "mcp__ccd_turn__update_plan", x: { items: [{ c: "Sort the tools", s: "in_progress" }, { c: "Fix the shelf", s: "pending" }, { c: "Sweep the floor", s: "pending" }, { c: "Paint the door", s: "pending" }] } });
+  ev(id(n), { ev: "PreToolUse", tool: "mcp__ccd_turn__update_plan", x: { done: [1], start: 3 } });
+}
+ev(id(701), { ev: "PreToolUse", tool: "mcp__ccd_turn__update_plan", x: { done: [3], start: 2 } });
 
 // 23–27. An open offer for more is a courtesy closing, and so is a short "anything else?",
 // in Spanish or English. An offer of one specific thing still asks you.
@@ -998,6 +1075,8 @@ try {
   check("20 an agent's permission, once its tool ran, no longer needs you", find(s, 20)?.status !== "waiting" && find(s, 20)?.needsYou === false, find(s, 20));
   check("21 an agent's unanswered permission needs you, whatever other agents do", find(s, 21)?.status === "waiting" && find(s, 21)?.needsYou === true, find(s, 21));
   check("22 a finished plan is dropped when the next request comes", find(s, 22)?.status === "working" && find(s, 22)?.plan === null, find(s, 22)?.plan);
+  check("700 a step left for later keeps its place", JSON.stringify(find(s, 700)?.plan) === JSON.stringify({ done: 1, total: 4, current: "Sweep the floor", index: 3, steps: "cpip" }), find(s, 700)?.plan);
+  check("701 going back to an earlier step keeps the later one done", JSON.stringify(find(s, 701)?.plan) === JSON.stringify({ done: 2, total: 4, current: "Fix the shelf", index: 2, steps: "cicp" }), find(s, 701)?.plan);
   // What needs you: one list the header, the Dock and the menu bar count.
   const att: any[] = snap.attention ?? [];
   check("the needs count is the length of what needs you", snap.needs === att.length && snap.needs > 0, [snap.needs, att.length]);
@@ -1220,6 +1299,23 @@ try {
   check("55 when the app's note names a related session in words, this one doesn't need you", find(s, 43)?.status === "done" && find(s, 43)?.needsYou === false, find(s, 43));
   check("56 an app note that only invites the next text is an open offer: done", find(s, 56)?.status === "done", find(s, 56));
   check("57 a question relayed from a linked session that got a message since is answered", find(s, 57)?.status === "done", find(s, 57));
+  {
+    const quiet = (n: number) => find(s, n)?.status === "done" && find(s, n)?.needsYou === false && !snap.attention?.some((a: any) => a.sid === id(n));
+    check("720 a step handed to Shed, which works on it: not here", quiet(720), find(s, 720));
+    check("720 its card shows the link's words", find(s, 720)?.ask === "Approve it in Shed once it shows the totals.", find(s, 720)?.ask);
+    check("722 handed to Kiln by the app's note, and Kiln stopped without asking: back here", find(s, 722)?.status === "asks" && find(s, 722)?.needsYou === true, find(s, 722));
+    check("724 handed to Loom, which asked you: done here", quiet(724) && find(s, 725)?.status === "asks", [find(s, 724), find(s, 725)]);
+    check("726 names Tide but sent it nothing: it asks, with the link's words", find(s, 726)?.status === "asks" && find(s, 726)?.ask === "Check the tide chart in Tide and tell me if we sail.", find(s, 726));
+    check("728 sent a message but asks its own question: it asks", find(s, 728)?.status === "asks", find(s, 728));
+    check("729 handed to Wharf, which hasn't got the message yet: not here for now", quiet(729), find(s, 729));
+    check("731 names a session only the Claude app knows: it asks, and reading its turn throws nothing",
+      find(s, 731)?.status === "asks" && !/checkTurns failed/.test(serverOutput), find(s, 731));
+    check("733 names Wharf, but its message went to Reef: it asks", find(s, 733)?.status === "asks" && find(s, 733)?.needsYou === true, find(s, 733));
+    check("735 handed to Mast, which stopped without asking, then you wrote to it: done here", quiet(735), find(s, 735));
+    const row = async (q: string, n: number) => (await history(q)).sessions.find((x: any) => x.sid === id(n));
+    check("720 and 724 History's rows don't need you either", (await row("Bake sale 720", 720))?.needsYou === false && (await row("Weaving 724", 724))?.needsYou === false,
+      [await row("Bake sale 720", 720), await row("Weaving 724", 724)]);
+  }
   check("139 questions a side session it started will ask are that one's: done here", find(s, 139)?.status === "done", find(s, 139));
   check("141 the same words with no side session started yet still ask", find(s, 141)?.status === "asks", find(s, 141));
   check("145 a question its side session asks you itself shows only there", find(s, 145)?.status === "done" && find(s, 145)?.needsYou === false && find(s, 146)?.status === "asks", [find(s, 145), find(s, 146)]);
@@ -1721,6 +1817,20 @@ try {
     s = await state();
   }
   check("pin: after a restart, the pins are still there", find(s, 5)?.pinned === true && !find(s, 13)?.pinned && JSON.stringify([...(snap.pins ?? [])].sort()) === JSON.stringify([id(5), id(991)]), snap.pins);
+  check("15 after a restart, the permission mode is still there", find(s, 15)?.pm === "plan", find(s, 15)?.pm);
+  check("724 after a restart, the step handed to Loom stays done", find(s, 724)?.status === "done" && find(s, 724)?.needsYou === false, find(s, 724));
+  {
+    const db = new Database(join(dir, "sessions.db"), { readonly: true });
+    const relayOf = (n: number) => (db.query("SELECT relay FROM sessions WHERE sid = ?").get(id(n)) as { relay: string | null } | null)?.relay;
+    const relay = relayOf(720), relay722 = relayOf(722);
+    const openWaits = db.query("SELECT sid, at FROM waits WHERE sid = ? AND ms IS NULL").all(id(724));
+    db.close();
+    const h = relay ? JSON.parse(relay).h : null, h722 = relay722 ? JSON.parse(relay722).h : null;
+    check("720 sessions.db keeps the hand-off: whose it is now, the turn's start and when the message got there", Array.isArray(h) && h[0] === id(721) && typeof h[1] === "number" && typeof h[2] === "number", relay);
+    check("722 the app's note handed the step to Kiln, which got the message: back here only because Kiln stopped", Array.isArray(h722) && h722[0] === id(723) && typeof h722[2] === "number", relay722);
+    // (720's step came back once a restart found Shed working with no process: idle, it stopped without asking.)
+    check("724 done for good leaves no needs-you time open in Insights", openWaits.length === 0, openWaits);
+  }
   check("after a restart, the question is still there", find(s, 15)?.status === "asks" && /me falta saber/.test(find(s, 15)?.ask ?? ""), find(s, 15));
   check("611 a note that comes after a restart applies, though a line after the turn moved the session's time on",
     find(s, 611)?.status === "done" && !find(s, 611)?.needsYou, find(s, 611));

@@ -51,6 +51,12 @@ export type Session = {
   relays?: string[]; // sessions its closing message says are waiting for you (Claude Code IDs)
   relaysAhead?: boolean; // its closing says a session it starts will ask you, naming none
   relayed?: string[]; // the ones whose question it asks you now
+  // Handing your next step to another session: the turn sent a message to it, and what it asks
+  // of you names it ("Approve it in Shed once it shows the totals"). to: that session; at: this turn's
+  // start; got: when it got a message from this one, since then.
+  handoff?: { to: string; at: number; got?: number };
+  sentAt?: number; // when its own turn last sent a message to another session, in memory only
+  heard?: { from: string; t: number }[]; // the last messages it got from other sessions: the sender as the message names it ("local_…", or "pid:123"), in memory only
   inFlight: number; // main-agent tools started and not finished
   tool?: string;
   detail?: string;

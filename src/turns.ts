@@ -2,10 +2,11 @@
 
 import { existsSync, statSync } from "node:fs";
 import { basename } from "node:path";
-import { classifyClosing, type Other } from "../closing.ts";
+import { classifyClosing, namesIn, type Other } from "../closing.ts";
 import { type Session, sessions, bump, localToCli, appTitles } from "./state.ts";
 import { fastOf, modelOf, setStatus } from "./session.ts";
 import { readRange } from "./log.ts";
+import { HANDOFF_PENDING_MS } from "./config.ts";
 import { APP_SUMMARY_WAIT_MS, appWaits, applyAppAsk, hasAppFile, relativesOf } from "./desktop.ts";
 import { activeAgents, scanCommands } from "./agents.ts";
 import { pendingReminders } from "./tasks.ts";
@@ -146,6 +147,72 @@ export function checkRelayed() {
   }
 }
 
+// The session a message from another one came from: the Claude app's ID for it, or its process.
+function senderOf(from: string): string | undefined {
+  if (from.startsWith("local_")) return localToCli.get(from);
+  const pid = Number(from.slice(4));
+  for (const x of sessions.values()) if (x.pid === pid) return x.sid;
+  return undefined;
+}
+// When session x got a message from session sid, at `since` or after. An app-only session
+// (no events yet) got nothing we know of.
+const heardFrom = (x: Session | undefined, sid: string, since: number) => x?.heard?.find((h) => h.t >= since && senderOf(h.from) === sid)?.t;
+// Whether a session other than `except` got a message from sid since then.
+const heardElsewhere = (sid: string, since: number, except: string) =>
+  [...sessions.values()].some((x) => x.sid !== except && heardFrom(x, sid, since) != null);
+
+// A turn that hands your next step to another session: what it asks of you (`text`) names
+// that session, and the turn sent it a message, so the step is there now ("The order is with
+// Shed now. Approve it in Shed once it shows the totals."). Two signals, so a word that is
+// also a session's name ("the tide chart") hands nothing: the named session got a message
+// from this one since the turn started, or the turn sent a message, names just one session
+// and no other session got it.
+export function handoffFor(s: Session, text: string | undefined): Session["handoff"] {
+  if (!text) return undefined;
+  const at = s.lastPrompt ?? s.since;
+  const named = namesIn(text, ...closingContext(s));
+  if (!named.length) return undefined;
+  const got = named.map((sid) => ({ sid, t: heardFrom(sessions.get(sid), s.sid, at) })).filter((x) => x.t != null);
+  if (got.length === 1) return { to: got[0].sid, at, got: got[0].t };
+  if (got.length || named.length !== 1 || (s.sentAt ?? 0) < at || heardElsewhere(s.sid, at, named[0])) return undefined;
+  return { to: named[0], at };
+}
+
+// A step handed to another session is that session's once, after getting the message, it asks
+// you something or you write to it yourself: this turn is done for good, as when you answer a
+// relayed question there. Until then the card waits on what the other session does
+// (src/snapshot.ts). A message that went to another session instead, or that hasn't arrived
+// in half an hour, hands nothing: the step is back here.
+export function checkHandoffs() {
+  const now = Date.now();
+  for (const s of sessions.values()) {
+    const h = s.handoff;
+    if (!h) continue;
+    if (s.outcome !== "asks" || (s.status !== "done" && s.status !== "ended")) continue;
+    const x = sessions.get(h.to);
+    if (h.got == null) {
+      const t = heardFrom(x, s.sid, h.at);
+      if (t == null) {
+        if (heardElsewhere(s.sid, h.at, h.to) || now - s.since >= HANDOFF_PENDING_MS) {
+          s.handoff = undefined;
+          bump(s);
+        }
+        continue;
+      }
+      h.got = t;
+      bump(s);
+    }
+    if (!x) continue;
+    const yours = x.lastPrompt != null && x.lastPrompt > h.got! && !x.heard?.some((m) => m.t === x.lastPrompt);
+    if (yours || (x.since >= h.got! && (askingNow(x) || (x.status === "ended" && x.outcome === "asks" && appWaits(x))))) {
+      s.outcome = "done";
+      s.askText = undefined;
+      s.handoff = undefined;
+      bump(s);
+    }
+  }
+}
+
 // After a restart the log resumes where it stopped, so a turn read before isn't read again,
 // and which sessions it passes on isn't saved. For each session still asking you, read its
 // closing once more for that: the one place the same question shows is the session it's from.
@@ -200,15 +267,18 @@ function readVerdict(s: Session, last: LastTurn, closing: ReturnType<typeof clas
   // Only when the turn asks nothing of its own: the question then came from the app's note.
   s.relaysAhead = (!s.ask && !closing?.ask && closing?.ahead) || undefined;
   s.relayed = undefined;
+  s.handoff = undefined;
   if (last.kind === "error") {
     s.outcome = "error";
     s.errorText = last.text?.slice(0, 160);
   } else if (s.ask) {
     s.outcome = "asks"; // the question in the app's next-step box
+    s.handoff = handoffFor(s, s.ask);
   } else if (closing?.ask) {
     s.outcome = "asks";
     s.askText = closing.askText;
     s.relayed = closing.relayed;
+    s.handoff = handoffFor(s, closing.askText);
   } else {
     s.outcome = "done";
   }

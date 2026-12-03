@@ -62,13 +62,13 @@ claude plugin uninstall session-monitor@claude-session-monitor
 
 ## A card's parts
 
-![Three demo cards with each part named. One needs you, with its state, model, fast mode, effort, ultracode and advisor tags, time, pin, title, question, answers, write button and mic, and the mic's drawer open under it. One is working, with the tool it's using, its plan step and its plan progress. One is done, with its folder, side sessions and a scheduled task it created](card-anatomy.png)
+![Three demo cards with each part named. One needs you, with its state, model, fast mode, effort, ultracode and advisor tags, time, pin, title, question, answers, write button and mic, and the mic's drawer open under it. One is working, with its permission mode, the tool it's using, its plan step and its plan progress. One is done, with its folder, side sessions and a scheduled task it created](card-anatomy.png)
 
 A card has the same parts in every state, and shows only some of them at a time.
 
 - **Top line.** The state, the model and its tags (see [States](#states)), the time and the pin. The time is how long it has been waiting or working, or how long ago it finished.
 - **Title and two lines.** The question it's asking you, the tool it's using and the step of its plan, or a recap of its last turn.
-- **Foot.** The project folder, side sessions, agents, and a reminder or a task it created. A plan in progress shows its progress bar there instead. A question shows its answers, and in the app a pencil and a mic that open a drawer to [write or dictate your own answer](#dictating-or-writing-an-answer).
+- **Foot.** The project folder, side sessions, agents, and a reminder or a task it created. A plan in progress shows its progress bar there instead: one segment per step, each in its place, the step it's on in a lighter blue than the ones done, so a step the session left for later shows as still to do. Point at the bar for its words. A question shows its answers, and in the app a pencil and a mic that open a drawer to [write or dictate your own answer](#dictating-or-writing-an-answer).
 
 ## Cloud sessions
 
@@ -92,22 +92,21 @@ Choose **Yes, I trust this folder**, then quit with Ctrl-C. Until then, the mete
 
 ## Insights
 
-![Insights on the demo's made-up data: the figures with their change, activity by hour, plan usage by week and tokens by model](insights.png)
+![Insights on the demo's made-up data: the figures with their change and trend, activity by hour, needed you and turn results](insights.png)
 
 Insights is the fourth view (⌘4). Pick **last 24 hours**, **last 7 days** or **last 30 days** in its header; it keeps your choice. It reads again every minute while it's open. Point at any chart for its numbers.
 
-- **Figures.** How many times a session needed you and the median wait, the time you kept them waiting and the longest wait, the time sessions spent working and how many worked at once on average, output tokens, and how much of the plan's week you've used. Beside each figure but the plan's, the change from the same length of time before it, in green when it's better for you (fewer waits, more work done) and red when it's worse. Tokens change in gray.
-- **Activity by hour.** Time working by weekday and hour, lighter where it's busier.
-- **Plan usage by week.** This week's share of the plan against the weeks before it (up to three) and an even pace, from the same readings as [Weekly usage](#weekly-usage).
-- **Tokens by model.** Tokens over the range by model: Opus violet, Sonnet magenta, Haiku blue, Fable aqua, any other gray. Point at a model in the legend to see only its part.
-- **Turn results.** How turns ended: done, asked you, an error or stopped by you, with API errors and the answers you gave from a card.
-- **Tokens by kind.** Output, input and written to cache, then read from cache and each model's tokens and working time.
-- **Trends.** Eight bars for each figure but the plan's: the range and the seven before it, each the same length.
-- **Time by project, Sessions at once, Top sessions by tokens, Effort and settings.** Working time by project folder, the most sessions working at once in each hour of the day, the five sessions with the most tokens, and the share of working time at each effort and with fast mode, ultracode or an advisor.
-- **Needed you.** How many times sessions needed you over the range.
+- **Figures.** Across the top, from the left: how many times a session needed you and the median wait, the time you kept them waiting and the longest wait, the time sessions spent working and how many worked at once on average, output tokens, and how much of the plan's week you've used. Beside each figure but the plan's, the change from the same length of time before it, in green when it's better for you (fewer waits, more work done) and red when it's worse. Tokens change in gray. Under each, small bars for the range and the ones before it, once three of them have been counted.
+- **Activity by hour.** Time working by weekday and hour, lighter where it's busier, across the whole width.
+- **Needed you** and **Turn results.** How many times sessions needed you over the range, in amber; and how turns ended: done, asked you, an error or stopped by you, with API errors and the answers you gave from a card.
+- **Time by project** and **Plan usage by week.** Working time by project folder; and this week's share of the plan against the weeks before it (up to three) and an even pace, from the same readings as [Weekly usage](#weekly-usage).
+- **Sessions at once** and **Effort and settings.** The most sessions working at once in each hour of the day; and the share of working time at each effort and with fast mode, ultracode or an advisor.
+- **Tokens by model, Tokens by kind, Top sessions by tokens.** Tokens over the range by model (Opus violet, Sonnet magenta, Haiku blue, Fable aqua, any other gray; point at a model in the legend to see only its part); output, input, written to and read from cache, with each model's tokens and working time; and the five sessions with the most tokens.
 - **Scheduled tasks.** The last seven runs of each task, its streak and how long its runs take.
 
-The numbers come from the hook's events as they arrive, kept by the hour on this Mac in `sessions.db` for 240 days (see [privacy](privacy.md)). Counting starts the day the app is installed, so at first the view says when it began and draws the time before it as empty. Tokens are the exception: turn on **Count tokens** in Settings (⌘,) and the app reads the token counts in your Claude Code transcripts, the ones already on disk too, so tokens fill in from before you installed it; the token panels say so while it reads them. It's off at first, and until you turn it on the token panels say Count tokens is off.
+A panel with nothing to show in the range stays out of the way, the others in its row take its room, and one line under the panels says what's missing and why.
+
+The numbers come from the hook's events as they arrive, kept by the hour on this Mac in `sessions.db` for 240 days (see [privacy](privacy.md)). Counting starts the day the app is installed, so at first the view says when it began and draws the time before it as empty. Tokens are the exception: turn on **Count tokens** in Settings (⌘,) and the app reads the token counts in your Claude Code transcripts, the ones already on disk too, so tokens fill in from before you installed it; the token panels say so while it reads them. It's off at first, and until you turn it on the tokens figure and panels stay out and the line under the panels says Count tokens is off.
 
 ## The window
 
@@ -123,7 +122,7 @@ Click a count in the header (needs you, working, agents, last 7 days) to open it
 
 Most urgent first. What needs you gets a bright amber card, the only light one in the window, and the other states tint the card. The count of what needs you also shows on the Dock icon and in the menu bar, whose menu lists each one with why it needs you. Pick one to open it.
 
-The model and its tags show beside the time, as the Claude app sets them. Fast forward (two small triangles), right after the model, means the session's last reply ran in fast mode, as that reply says; it changes when a turn ends. The effort is a letter in a solid square (L for Low, M for Medium, H for High, X for Extra, MAX for Max). UC in an outline means ultracode is on. A round tag with an initial is the model of the advisor the session turned on with Claude Code's `/advisor`, such as F for Fable. A session in a terminal shows only its model, and fast forward when its last reply ran in fast mode. A narrow card drops the model's name first, then the effort, then the advisor, and the time's tooltip always says all of it.
+The model and its tags show beside the time, as the Claude app sets them. Fast forward (two small triangles), right after the model, means the session's last reply ran in fast mode, as that reply says; it changes when a turn ends. The effort is a letter in a solid square (L for Low, M for Medium, H for High, X for Extra, MAX for Max). UC in an outline means ultracode is on. A round tag with an initial is the model of the advisor the session turned on with Claude Code's `/advisor`, such as F for Fable. Last, the permission mode, as a word in an outline (Ask, Edits, Plan, Auto, Bypass or No asks), only when it isn't the mode most of your sessions use: if most of your sessions ask before acting, one that bypasses permissions shows Bypass, and the rest show nothing. It's the mode of the session's last event, so it changes as soon as you switch it. A session in a terminal shows only its model, fast forward when its last reply ran in fast mode, and its mode. A narrow card drops the model's name first, then the effort, then the advisor, then the mode, and the time's tooltip always says all of it, the mode too.
 
 | State | Color | When |
 |---|---|---|
@@ -136,13 +135,15 @@ The model and its tags show beside the time, as the Claude app sets them. Fast f
 | Idle | None | Open, with no turn yet |
 | Closed | None | Its process is gone |
 
-When a closing names another session that waits for your answer, or says a side session it's starting will ask you, the card turns Done once you answer there. A card that starts needing you pulses for its first minute.
+When a closing names another session that waits for your answer, or says a side session it's starting will ask you, the card turns Done once you answer there. A turn can also hand your next step to another session: it sends that session a message, and what it asks of you names it ("Approve it in Shed once it shows the totals"). Then the step is that session's while it works on it or asks you, and for up to half an hour while the message hasn't reached it; once it asks you, this card is Done for good. If it stops without asking, the card needs you again. A link to a session shows as its name alone. A card that starts needing you pulses for its first minute.
 
 ## Answering from the card
 
 When a session ends its turn with the Claude app's next-step question and answer buttons, its card shows the first two buttons in place of the folder. Click one to answer without opening the session. The button's words go at once as your next message, and the card turns blue and says Sent while the session works on it. You can't take it back. On a focused card, ⌘↩ answers with the first button.
 
 This needs the [plugin](#the-plugin) in that session, and the app's window: the page in a browser only shows the cards, and its buttons open the session. Without the plugin, and for buttons only the Claude app can do (Commit, Create PR, Merge and the like), the button carries ↗ and opens the session. If no session takes the answer within 20 seconds, or its message doesn't arrive within 30 seconds after that, the card says it couldn't send it and needs you again.
+
+A question that came with no buttons and that nothing can take from the card, because the Claude app has closed its session or the plugin isn't there, shows **Open to answer ↗** in place of the folder: it opens the session to answer there.
 
 ### Allowing or denying a permission
 

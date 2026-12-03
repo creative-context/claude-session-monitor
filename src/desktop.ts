@@ -7,7 +7,7 @@ import { fold, nameWords, relayTargets } from "../closing.ts";
 import { APP_SESSIONS, PROJECTS, WEEK_MS } from "./config.ts";
 import { type Session, type Task, tasks, taskChanged, sessions, bump, localToCli, appTitles } from "./state.ts";
 import { hydrate } from "./session.ts";
-import { closingContext } from "./turns.ts";
+import { closingContext, handoffFor } from "./turns.ts";
 import { db, refreshSearch, rowOf } from "./db.ts";
 import { readTasks } from "./tasks.ts";
 import { moveTurn } from "./stats.ts";
@@ -123,6 +123,7 @@ export function applyAppAsk(s: Session) {
       moveTurn(s, "asks", "done");
       s.askText = undefined;
       s.relayed = undefined;
+      s.handoff = undefined;
       bump(s);
     }
     return;
@@ -142,12 +143,14 @@ export function applyAppAsk(s: Session) {
     // note's request is that session's ("choose which to start with").
     if (!named.length && s.relays?.length) named = s.relays;
     s.relayed = [...new Set([...named, ...relayTargets(a.text, ...closingContext(s))])];
+    s.handoff = handoffFor(s, a.text); // "pick a glaze once Shed posts the samples", when this turn sent Shed a message
     bump(s);
   } else if (!a.text && s.outcome === "asks" && !s.ask && !(s.askText ?? "").includes("?")) {
     // The app read the whole turn as done; a request without a question mark was a guess.
     s.outcome = "done";
     moveTurn(s, "asks", "done");
     s.askText = undefined;
+    s.handoff = undefined;
     bump(s);
   }
 }

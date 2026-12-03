@@ -349,6 +349,44 @@ describe("workflow names", () => {
   });
 });
 
+describe("a plan whose steps were set long ago", () => {
+  const tool = (name: string, input: object) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "tu", name, input }] } });
+  const items = (...st: string[]) => tool("mcp__ccd_turn__update_plan", { items: st.map((s, i) => ({ content: `Made-up step ${i + 1}`, status: s })) });
+  // About 3 MB of other lines, as a long session writes between two calls: replies with a
+  // cut-in-two accent, and a line of another kind that carries a copy of the conversation,
+  // plan calls included, which never counts.
+  const filler = () => {
+    const out: string[] = [];
+    out.push(JSON.stringify({ type: "copy-of-a-request", messages: [JSON.parse(items("completed", "completed", "completed"))] }));
+    for (let i = 0; i < 300; i++) out.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "é".repeat(5_000) }] } }));
+    return out;
+  };
+  const hydrated = (name: string, lines: string[]) => {
+    const tp = join(PROJECTS, `${name}.jsonl`);
+    writeFileSync(tp, lines.join("\n") + "\n");
+    const s = newSession(name, { tp, hydrated: false, status: "working" });
+    S.hydrate(s);
+    return s.plan?.map((st) => st.s[0]).join("") ?? null;
+  };
+
+  test("the last 2 MB hold only a next step: it reads back to the steps", () => {
+    expect(hydrated("plan-back", [items("in_progress", "pending", "pending"), ...filler(), tool("mcp__ccd_turn__update_plan", { advance: true })])).toBe("cip");
+  });
+
+  test("out of order and a wrap-up after it, in order", () => {
+    expect(hydrated("plan-order", [items("in_progress", "pending", "pending", "pending"), tool("mcp__ccd_turn__update_plan", { done: [1], start: 3 }), ...filler(),
+      tool("mcp__ccd_turn__update_plan", { done: [3], start: 2 }), tool("mcp__ccd_turn__wrap_up", { recap: "Made up." })])).toBe("cccp");
+  });
+
+  test("no plan call in the last 2 MB: no plan, even with an old one further back", () => {
+    expect(hydrated("plan-old", [items("in_progress", "pending"), ...filler()])).toBe(null);
+  });
+
+  test("steps set in the last 2 MB: nothing read back", () => {
+    expect(hydrated("plan-near", [items("completed", "completed"), ...filler(), items("in_progress", "pending"), tool("mcp__ccd_turn__update_plan", { advance: true })])).toBe("ci");
+  });
+});
+
 describe("the database", () => {
   test("a write that fails is tried again on the next one", () => {
     const sid = uuid(90);

@@ -386,6 +386,23 @@ function relaysAhead(text: string, ctx: Ctx): boolean {
   });
 }
 
+// The other sessions a request names: a title or a folder written exactly, capitals and all,
+// as a whole word ("Approve it in Shed") or as the words of a link the Claude app writes
+// ("[Shed](#local_…)", whatever its ID). Short names count, unlike the relay rules':
+// src/turns.ts takes one only when that session also got a message from this one, so "the
+// tide chart" names no session called Tide.
+export function namesIn(text: string, others: Other[] = [], own: string[] = []): string[] {
+  const mine = new Set(own);
+  const said = (n: string) => n.length >= 2 && !mine.has(n)
+    && new RegExp(`(?<![\\p{L}\\p{N}_-])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "u").test(text);
+  return others.filter((o) => o.names.some(said)).map((o) => o.sid);
+}
+
+// What a card shows of a request that links a session the way the Claude app does: the
+// link's words alone. "Approve it in [Shed](#local_ab12)", or the same once the marks are
+// gone ("[Shed](localab12)"), reads "Approve it in Shed".
+export const unlinked = (text: string | undefined) => text?.replace(/\[([^\]\n]{1,120})\]\([^()\s]{0,200}\)/g, "$1");
+
 // The sessions a note (the Claude app's own summary of a turn) says the waiting is in:
 // "Answer billing-api's two questions in its session". Empty when it doesn't say so.
 export function relayTargets(text: string, others: Other[] = [], own: string[] = []): string[] {
