@@ -221,7 +221,9 @@ export function insights(range: Range, now = Date.now()) {
     effort,
     settings: { fastMs: round(get("fast")), ultracodeMs: round(get("ultra")), advisorMs: round(get("adv")) },
     plan: {
-      pct: week?.pct ?? null, resets: week?.resets ?? null, samples: week?.samples ?? [],
+      // samples are shares within each allowance and refills the limit resets between them,
+      // as in the state's week; the page adds them up. weeks are totals already (planWeeks).
+      pct: week?.pct ?? null, resets: week?.resets ?? null, samples: week?.samples ?? [], refills: week?.refills ?? [],
       weeks: planWeeks(week?.resets ?? null, now),
     },
     tasks: taskInsights(now),

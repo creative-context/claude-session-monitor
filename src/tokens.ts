@@ -30,14 +30,14 @@ let db: Database | undefined;
 const offsets = new Map<string, number>();
 let q: Record<string, ReturnType<Database["prepare"]>> = {};
 
-export function tokensDatabase(d: Database) {
-  db = d;
+// The tokens' tables and statements, on any connection (src/db.ts also checks a file with them
+// before using it).
+export function tokenStatements(d: Database) {
   d.exec("CREATE TABLE IF NOT EXISTS tfiles (path TEXT PRIMARY KEY, sid TEXT, off INTEGER NOT NULL) WITHOUT ROWID");
   d.exec("CREATE TABLE IF NOT EXISTS tseen (h INTEGER PRIMARY KEY, hour INTEGER NOT NULL, o INTEGER NOT NULL)");
   d.exec("CREATE TABLE IF NOT EXISTS stoks (sid TEXT NOT NULL, hour INTEGER NOT NULL, model TEXT NOT NULL, n REAL NOT NULL, PRIMARY KEY (sid, hour, model)) WITHOUT ROWID");
   d.exec("CREATE INDEX IF NOT EXISTS stoks_hour ON stoks(hour)");
-  offsets.clear();
-  q = {
+  return {
     seen: d.prepare("SELECT o FROM tseen WHERE h = ?"),
     see: d.prepare("INSERT INTO tseen (h, hour, o) VALUES (?, ?, ?)"),
     more: d.prepare("UPDATE tseen SET o = ? WHERE h = ?"),
@@ -46,6 +46,11 @@ export function tokensDatabase(d: Database) {
     off: d.prepare("SELECT off FROM tfiles WHERE path = ?"),
     setOff: d.prepare("INSERT INTO tfiles (path, sid, off) VALUES (?1, ?2, ?3) ON CONFLICT (path) DO UPDATE SET off = excluded.off, sid = excluded.sid"),
   };
+}
+export function tokensDatabase(d: Database) {
+  db = d;
+  offsets.clear();
+  q = tokenStatements(d);
 }
 
 const offsetOf = (file: string) => {
@@ -136,7 +141,7 @@ export function fillTokens(now = Date.now()) {
   const started = Date.now();
   console.log(`${new Date().toISOString()} tokens: reading the transcripts on disk`);
   const p = Bun.spawn([process.execPath, Bun.main, "--fill-tokens"], {
-    stdin: new Blob([JSON.stringify({ offsets: known })]),
+    stdin: new Blob([JSON.stringify({ offsets: known, since: now - KEEP_DAYS * DAY_MS })]),
     stdout: "pipe",
     stderr: "inherit",
     env: { ...process.env, CSM_PROJECTS: PROJECTS },
@@ -176,14 +181,26 @@ export function stopFill() {
   child = undefined;
 }
 
-// Keeping 240 days.
+// Keeping 240 days, also with Count tokens off. A transcript's path and how far it was read go
+// once the file is gone or hasn't been written for 240 days: the fill skips such a file, so its
+// row doesn't come back, and one written again is read from the start, its old replies past the
+// cut left out (applyRead).
 export function pruneTokens(now = Date.now()) {
   if (!db) return;
   const cut = now - KEEP_DAYS * DAY_MS;
+  const stale: string[] = [];
+  for (const { path } of db.query("SELECT path FROM tfiles").all() as { path: string }[]) {
+    let mtime = -1;
+    try { mtime = statSync(path).mtimeMs; } catch {}
+    if (mtime < cut) stale.push(path);
+  }
+  const drop = db.query("DELETE FROM tfiles WHERE path = ?");
   db.transaction(() => {
     db!.query("DELETE FROM stoks WHERE hour < ?").run(cut);
     db!.query("DELETE FROM tseen WHERE hour < ?").run(cut);
+    for (const p of stale) drop.run(p);
   })();
+  for (const p of stale) offsets.delete(p);
 }
 
 // The first hour with tokens, or 0.

@@ -4,7 +4,7 @@
 // happens in a temp folder. Run with `bun test test/insights.test.ts`.
 
 import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -231,14 +231,33 @@ describe("tokens", () => {
     const c3 = Tr.readChunk(g, 0, Bun.file(g).size, "s3")!;
     expect(Tk.applyRead(g, "s3", 0, c3.to, c3.replies)).toBe(true);
     const out = rows().filter((r) => r.k === "tok:claude-opus-5-5:o").reduce((n, r) => n + r.v, 0);
-    expect(out).toBe(50 + 5 + 9); // b1 once, b2 at its first copy (5), b3; the second b2 copy has less
+    expect(out).toBe(50 + 8 + 9); // b1 once, b2 at its largest copy in this read (8, so 3 more than the 5 counted), b3
     const top = dbm.db.query("SELECT sid, sum(n) AS n FROM stoks GROUP BY sid ORDER BY sid").all();
-    expect(top).toEqual([{ sid: "s2", n: 51 + 5 }, { sid: "s3", n: 9 }]);
+    expect(top).toEqual([{ sid: "s2", n: 51 + 5 + 3 }, { sid: "s3", n: 9 }]);
     // A copy with more output than the one counted adds the difference.
     writeFileSync(g, [reply("msg_b2", "s2", t, usage(2, 0, 0, 0)), reply("msg_b3", "s3", t, usage(9, 0, 0, 0)), reply("msg_b2", "s2", t, usage(8, 0, 0, 0)), reply("msg_b2", "s2", t, usage(12, 0, 0, 0))].join("\n") + "\n");
     const c4 = Tr.readChunk(g, c3.to, Bun.file(g).size, "s3")!;
     Tk.applyRead(g, "s3", c3.to, c4.to, c4.replies);
     expect(rows().filter((r) => r.k === "tok:claude-opus-5-5:o").reduce((n, r) => n + r.v, 0)).toBe(50 + 12 + 9);
+  });
+  test("copies of one reply in one read: the one with the most output counts, wherever the read starts and ends", () => {
+    const t = Date.now() - 2 * H;
+    const lines = [reply("msg_c1", "s5", t, usage(2, 1, 0, 0)), reply("msg_c2", "s5", t, usage(4)), reply("msg_c1", "s5", t, usage(300, 1, 0, 0)), reply("msg_c1", "s5", t, usage(120, 1, 0, 0))].join("\n") + "\n";
+    const buf = Buffer.from(lines);
+    const got = Tr.repliesIn(buf, buf.length, "s5");
+    expect(got.map((r) => [r[0], r[3][0][1]])).toEqual([[Tr.idHash("msg_c1"), 300], [Tr.idHash("msg_c2"), 4]]); // first-seen order kept
+  });
+  test("a transcript's read offset goes once its file is gone or untouched for 240 days", () => {
+    clearAll();
+    const dir = mkdtempSync(join(tmpdir(), "csm-unit-tfiles-"));
+    const kept = join(dir, "kept.jsonl"), old = join(dir, "old.jsonl"), gone = join(dir, "gone.jsonl");
+    writeFileSync(kept, "");
+    writeFileSync(old, "");
+    const now = Date.now();
+    utimesSync(old, (now - 241 * DAY) / 1000, (now - 241 * DAY) / 1000);
+    for (const f of [kept, old, gone]) dbm.db.query("INSERT INTO tfiles (path, sid, off) VALUES (?, 'made-up', 10)").run(f);
+    Tk.pruneTokens(now);
+    expect((dbm.db.query("SELECT path FROM tfiles").all() as { path: string }[]).map((r) => r.path)).toEqual([kept]);
   });
   test("a session's subagents' files, workflows' included", () => {
     const root = mkdtempSync(join(tmpdir(), "csm-unit-proj-"));
@@ -269,6 +288,7 @@ describe("the reply", () => {
       expect(Object.keys(r).sort()).toEqual(["range", "now", "from", "to", "since", "tokens", "figures", "blocks", "time", "heat", "conc", "turns", "models", "projects", "top", "effort", "settings", "plan", "tasks"].sort());
       expect(Object.keys(r.figures).sort()).toEqual(["needs", "waitMs", "longestWaitMs", "medianWaitMs", "workMs", "atOnce", "out", "inp", "cacheWrite", "cacheRead"].sort());
       expect(Object.keys(r.turns).sort()).toEqual(["done", "asks", "error", "stopped", "apiOverloaded", "apiLimit", "fromCard"].sort());
+      expect(Object.keys(r.plan).sort()).toEqual(["pct", "resets", "samples", "refills", "weeks"].sort());
       expect(r.blocks.starts.length).toBe(8);
       expect(r.blocks.starts[7]).toBe(r.from);
       expect(r.blocks.workMs[7]).toBe(r.figures.workMs);
@@ -296,5 +316,29 @@ describe("the reply", () => {
     expect(month.figures.workMs).toBe(H + 20 * M);
     expect(month.settings.ultracodeMs).toBe(20 * M);
     expect(month.models.map((m) => m.model)).toEqual(["claude-sonnet-5-5", "claude-opus-5-5"]);
+  });
+});
+
+describe("the page's words", () => {
+  // Insights' page script is one closure in the page; its word helpers are taken out of the file as written.
+  const src = require("node:fs").readFileSync(join(import.meta.dir, "..", "public", "insights.js"), "utf8") as string;
+  const cut = (a: string, b: string) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw new Error(`not in insights.js: ${a}`); return src.slice(i, j); };
+  const page = new Function(`const H = 36e5; const pad = (n) => String(n).padStart(2, "0");
+${cut("const hm = ", "const fig = ")}
+${cut("function timeLabels(d)", "// ---------- needed you")}
+return { tok, timeLabels };`)();
+
+  test("tokens never read 1000K or 1000M", () => {
+    expect([820, 4_200, 52_000, 999_499, 999_999, 3_100_000, 214_000_000, 999_950_000, 1_500_000_000].map(page.tok))
+      .toEqual(["820", "4.2K", "52K", "999K", "1.0M", "3.1M", "214M", "1.0B", "1.5B"]);
+  });
+  test("a week's first bar says it starts at the window's start, before its day", () => {
+    const from = new Date(2026, 10, 29, 23, 0).getTime();
+    const day = (n: number) => new Date(2026, 10, 30 + n).getTime();
+    const slots = Array.from({ length: 7 }, (_, i) => ({ at: day(i), end: day(i + 1) }));
+    const L = page.timeLabels({ key: "week", slots, j: { from } });
+    expect(L.tips[0]).toBe("Sun, Nov 29, 11 PM – Mon, Nov 30");
+    expect(L.tips[1]).toBe("Tue, Dec 1");
+    expect(L.labels[0]).toBe("Mon");
   });
 });

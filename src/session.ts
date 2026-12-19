@@ -2,10 +2,10 @@
 
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { nextRun, parseCron } from "../cron.ts";
-import { type Status, type Step, type Ev, type Session, sessions, bump, appAsk } from "./state.ts";
+import { type Status, type Step, type Ev, type Session, sessions, bump, appAsk, BESIDE_MS } from "./state.ts";
 import { hasAppFile, readAppFileSoon, readDesktopSoon } from "./desktop.ts";
 import { timeOf } from "./tasks.ts";
-import { answersOf, clearReply, forgetAnswer } from "./answers.ts";
+import { answersOf, clearReply, forgetAnswer, notYours, sameQuestion } from "./answers.ts";
 import { noteStatus } from "./worked.ts";
 
 // Taking over the screen, a new session offered to you, a setting to change (appAsk in
@@ -42,16 +42,29 @@ export function setStatus(s: Session, status: Status, t: number, end = t) {
     s.waitKind = undefined;
     s.waitAgent = undefined;
     s.waitPrev = undefined;
+    s.waitTool = undefined;
+    s.waitAt = undefined;
   }
 }
 
-export function setWaiting(s: Session, kind: Session["waitKind"], text: string, t: number, agent?: string) {
+export function setWaiting(s: Session, kind: Session["waitKind"], text: string, t: number, agent?: string, tool?: string) {
   if (s.status !== "waiting") s.waitPrev = s.status;
   setStatus(s, "waiting", t);
   s.waitKind = kind;
   s.wait = text;
   s.waitAgent = agent;
+  if (tool !== s.waitTool || s.waitAt === undefined) s.waitAt = t; // the notification after the request keeps its time
+  s.waitTool = tool;
 }
+
+// A permission the main agent waits on, for a tool we know (PermissionRequest names it): tools
+// run side by side (two reads, a read and a fetch), so another one can finish while the dialog is
+// open, and only this tool's result ends the wait. A tool that starts with it (within BESIDE_MS of
+// the request, the same batch) doesn't end it either; one that starts later does: Claude moved
+// on, and a permission you deny sends nothing for its tool. With no tool known (a wait known only
+// from the notification, or one read back after a restart), any tool's start or result ends it.
+export const waitsOnTool = (s: Session) =>
+  s.status === "waiting" && s.waitKind === "permission" && !s.waitAgent && !!s.waitTool;
 
 // A subagent's permission request blocks the session until that agent moves on: its
 // tool runs (or fails), or it starts another. The main agent may stay silent the whole
@@ -189,6 +202,7 @@ export function hydrate(s: Session) {
   let recap: string | undefined;
   let ask: string | undefined;
   let actions: unknown;
+  let kept: { ask: string; actions: unknown } | undefined; // the buttons before a prompt you didn't write
   let model: string | undefined; // of its last reply
   let fast: boolean | undefined; // whether its last reply that says so ran in fast mode
   for (const line of lines) {
@@ -204,7 +218,12 @@ export function hydrate(s: Session) {
       const isPrompt = typeof content === "string" ||
         (Array.isArray(content) && content.some((b: any) => b?.type === "text") &&
           !content.some((b: any) => b?.type === "tool_result"));
-      if (isPrompt) recap = ask = actions = undefined;
+      if (isPrompt) {
+        // A prompt you didn't write holds the buttons before it, as the live events do (apply).
+        const said = typeof content === "string" ? content : content.find((b: any) => b?.type === "text")?.text;
+        kept = notYours(said) ? (typeof ask === "string" && ask.trim() && actions ? { ask, actions } : kept) : undefined;
+        recap = ask = actions = undefined;
+      }
       continue;
     }
     if (row.type !== "assistant" || !Array.isArray(content)) continue;
@@ -243,6 +262,11 @@ export function hydrate(s: Session) {
   if (s.status === "done" && !s.answers && typeof ask === "string" && ask.trim()) {
     clearReply(s);
     s.answers = answersOf(actions);
+  }
+  // A turn you didn't start that asked the same question again: the buttons before it.
+  if (s.status === "done" && !s.answers && !ask && kept && s.outcome === "asks" && sameQuestion(kept.ask, s.askText)) {
+    clearReply(s);
+    s.answers = answersOf(kept.actions);
   }
   bump(s);
 }
@@ -353,13 +377,19 @@ export function apply(e: Ev) {
       break;
 
     case "UserPromptSubmit": {
+      // A prompt you didn't write doesn't answer the card's question: its buttons are held, to come
+      // back if this turn asks the same again (readVerdict, or the next-step box below). Yours drops
+      // them. Before setStatus, which clears them as the turn starts working.
+      const asked = s.ask ?? s.askText;
+      s.kept = notYours(e.prompt) ? (s.answers?.length && asked ? { answers: s.answers, ask: asked } : s.kept) : undefined;
       setStatus(s, "working", e.t);
       s.lastPrompt = e.t;
       // A message from another session starts with who sent it, in the prompt's first words the
       // hook already keeps: the Claude app's ID for the sender, or its process's socket.
       const from = crossSender(e.prompt);
       if (from) s.heard = [...(s.heard ?? []).filter((h) => e.t - h.t < 86_400_000), { from, t: e.t }].slice(-5);
-      s.prompt = e.prompt ?? s.prompt;
+      // Your latest prompt, which a card without a title shows: a note you didn't write doesn't replace it.
+      s.prompt = notYours(e.prompt) && s.prompt ? s.prompt : e.prompt ?? s.prompt;
       // A plan with every step done belongs to the last request, not to this one.
       if (s.plan?.length && s.plan.every((st) => st.s === "completed")) s.plan = undefined;
       s.recap = s.ask = s.note = s.tool = s.detail = undefined;
@@ -381,6 +411,7 @@ export function apply(e: Ev) {
         s.ask = e.x?.ask;
         clearReply(s); // a new closing leaves no old reply behind
         s.answers = s.ask ? answersOf(e.x?.acts) : undefined;
+        if (!s.answers && s.kept && sameQuestion(s.kept.ask, s.ask)) s.answers = s.kept.answers; // the same question, no new buttons
         s.plan = completeCurrent(s.plan);
         break;
       }
@@ -390,6 +421,8 @@ export function apply(e: Ev) {
         setWaiting(s, "question", e.x?.q ?? "Asks you a question", e.t);
       } else if (e.tool === "ExitPlanMode") {
         setWaiting(s, "plan", "Waiting for you to approve the plan", e.t);
+      } else if (waitsOnTool(s) && e.t - (s.waitAt ?? 0) < BESIDE_MS) {
+        // Started with the tool that waits on your permission, in the same batch: the dialog is still open.
       } else {
         setStatus(s, "working", e.t);
         s.tool = e.tool;
@@ -411,11 +444,12 @@ export function apply(e: Ev) {
       // (a backgrounded Bash, for example) must not flip a finished session
       // back to "working".
       if (s.status === "done" || s.status === "idle" || s.status === "ended") break;
+      if (waitsOnTool(s) && e.tool !== s.waitTool) break; // another tool beside it finished
       if (s.status === "waiting") setStatus(s, "working", e.t); // answered or approved
       break;
 
     case "PermissionRequest":
-      setWaiting(s, "permission", e.tool ? `Wants permission to use ${e.tool}` : "Wants permission", e.t, e.agent);
+      setWaiting(s, "permission", e.tool ? `Wants permission to use ${e.tool}` : "Wants permission", e.t, e.agent, e.agent ? undefined : e.tool);
       break;
 
     case "Notification":
@@ -424,7 +458,9 @@ export function apply(e: Ev) {
       if (e.nt === "permission_prompt") {
         // The prompt a subagent's request raises: keep it tied to that agent.
         const same = s.status === "waiting" && s.waitAgent && e.t - s.since < 30_000 ? s.waitAgent : undefined;
-        setWaiting(s, "permission", e.msg ?? "Wants permission", e.t, same);
+        // The same wait the request began: it keeps the tool it named (the notification names none).
+        const tool = s.status === "waiting" && s.waitKind === "permission" && !s.waitAgent ? s.waitTool : undefined;
+        setWaiting(s, "permission", e.msg ?? "Wants permission", e.t, same, tool);
       }
       else if (e.nt === "elicitation_dialog") setWaiting(s, "input", e.msg ?? "Needs input from you", e.t);
       // idle_prompt only repeats that the turn ended; nothing to change.

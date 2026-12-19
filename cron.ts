@@ -133,8 +133,12 @@ function days(c: Cron): string | null {
 // the schedule is too unusual to say well, and the page shows the raw expression.
 export function describeCron(expr: string): string | null {
   const c = parseCron(expr);
-  if (!c) return null;
+  if (!c || nextRun(c, Date.now()) == null) return null; // a day that never comes (Feb 31)
   const [mi, ho] = c.fields;
+  // "*/45" runs at :00 and :45, and "*/5" hours at 0, 5, 10, 15 and 20: "every n" only when n
+  // goes evenly into the hour or the day.
+  const even = (f: string, whole: number) => !/^\*\/\d+$/.test(f) || whole % Number(f.slice(2)) === 0;
+  if (!even(mi, 60) || !even(ho, 24)) return null;
   const everyDay = c.domAny && c.dowAny && c.fields[3] === "*";
   const on = (d: string | null) => (d && d !== "Every day" ? ` on ${d.replace(/^(Weekdays|Weekends)$/, (w) => w.toLowerCase())}` : "");
   // "on" fits days of the week; a monthly or yearly day under an hourly schedule doesn't.

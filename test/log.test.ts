@@ -42,10 +42,10 @@ describe("start", () => {
     clean();
     writeFileSync(LOG, line("a"));
     L.replay();
-    L.savePosition();
+    const p = L.currentPosition();
     appendFileSync(LOG, line("b"));
     sessions.clear();
-    L.replay(); // a restart
+    L.replay(p); // a restart
     expect(L.lastStart).toBe("resumed");
     expect([...sessions.keys()]).toEqual(["b"]);
   });
@@ -55,10 +55,11 @@ describe("start", () => {
     const b = line("b");
     writeFileSync(LOG, line("a") + b.slice(0, 20));
     L.replay();
-    L.savePosition();
+    const p = L.currentPosition();
+    expect(p!.offset).toBe(line("a").length); // only up to the last whole line
     appendFileSync(LOG, b.slice(20));
     sessions.clear();
-    L.replay();
+    L.replay(p);
     expect(L.lastStart).toBe("resumed");
     expect([...sessions.keys()]).toEqual(["b"]);
   });
@@ -67,11 +68,11 @@ describe("start", () => {
     clean();
     writeFileSync(LOG, line("a"));
     L.replay();
-    L.savePosition();
+    const p = L.currentPosition();
     writeFileSync(join(DIR, "new.jsonl"), line("a") + line("c"));
     renameSync(join(DIR, "new.jsonl"), LOG); // a new inode
     sessions.clear();
-    L.replay();
+    L.replay(p);
     expect(L.lastStart).toBe("replayed");
     expect([...sessions.keys()].sort()).toEqual(["a", "c"]);
   });
@@ -80,12 +81,10 @@ describe("start", () => {
     clean();
     writeFileSync(LOG, line("a"));
     L.replay();
-    L.savePosition();
-    const p = L.loadPosition()!;
-    writeFileSync(join(DIR, "events.pos.json"), JSON.stringify({ ...p, tail: Buffer.from("something else").toString("base64") }));
+    const p = L.currentPosition()!;
     appendFileSync(LOG, line("b"));
     sessions.clear();
-    L.replay();
+    L.replay({ ...p, tail: Buffer.from("something else").toString("base64") });
     expect(L.lastStart).toBe("replayed");
   });
 
@@ -93,12 +92,12 @@ describe("start", () => {
     clean();
     writeFileSync(LOG, line("a"));
     L.replay();
-    L.savePosition();
+    const p = L.currentPosition();
     appendFileSync(LOG, line("b"));
     L.rotate(); // reads b on the way
     writeFileSync(LOG, line("c"));
     sessions.clear();
-    L.replay();
+    L.replay(p);
     expect(L.lastStart).toBe("resumed");
     expect([...sessions.keys()].sort()).toEqual(["b", "c"]);
   });
@@ -114,29 +113,68 @@ describe("start", () => {
   });
 });
 
-describe("saving the position", () => {
-  test("while running, the one saved is a few seconds old", () => {
+describe("where reading stopped", () => {
+  test("it moves only with what was read", () => {
     clean();
     writeFileSync(LOG, line("a"));
     L.replay();
-    const t = Date.now();
-    L.notePosition(t); // a's end, noted
     appendFileSync(LOG, line("b"));
+    expect(L.currentPosition()!.offset).toBe(line("a").length); // b not read yet
     L.pump();
-    L.notePosition(t + 1000);
-    expect(L.loadPosition()).toBeUndefined(); // too recent to save
-    L.notePosition(t + 5000);
-    expect(L.loadPosition()!.offset).toBe(line("a").length);
+    expect(L.currentPosition()!.offset).toBe(line("a").length + line("b").length);
   });
 
-  test("an unchanged position isn't written again", () => {
+  test("right after a rotation, it's the old file's end, and a start reads only the new log", () => {
     clean();
     writeFileSync(LOG, line("a"));
     L.replay();
-    L.savePosition();
-    const first = statSync(join(DIR, "events.pos.json")).mtimeMs;
-    L.savePosition();
-    expect(statSync(join(DIR, "events.pos.json")).mtimeMs).toBe(first);
+    appendFileSync(LOG, line("b"));
+    L.pump();
+    L.rotate();
+    const p = L.currentPosition()!;
+    expect(p.offset).toBe(statSync(join(DIR, "events.1.jsonl")).size);
+    writeFileSync(LOG, line("c"));
+    sessions.clear();
+    L.replay(p);
+    expect(L.lastStart).toBe("resumed");
+    expect([...sessions.keys()]).toEqual(["c"]);
+  });
+
+  test("a log put in place of the one it read has no position until it's read", () => {
+    clean();
+    writeFileSync(LOG, line("a"));
+    L.replay();
+    writeFileSync(join(DIR, "new.jsonl"), line("d") + line("e"));
+    renameSync(join(DIR, "new.jsonl"), LOG);
+    expect(L.currentPosition()).toBeUndefined();
+    L.pump(); // read from its start
+    expect(sessions.has("d") && sessions.has("e")).toBe(true);
+    expect(L.currentPosition()!.offset).toBe(statSync(LOG).size);
+  });
+
+  test("a character cut between two reads stays whole", () => {
+    clean();
+    writeFileSync(LOG, line("a"));
+    L.replay();
+    const whole = Buffer.from(JSON.stringify({ t: Date.now(), ev: "UserPromptSubmit", sid: "f", prompt: "Revisión del año" }) + "\n");
+    const cut = whole.indexOf(Buffer.from("ó")) + 1; // inside the two bytes of ó
+    appendFileSync(LOG, whole.subarray(0, cut));
+    L.pump();
+    appendFileSync(LOG, whole.subarray(cut));
+    L.pump();
+    expect(sessions.get("f")?.prompt).toBe("Revisión del año");
+  });
+
+  test("the file older versions kept it in is read once, then can go", () => {
+    clean();
+    writeFileSync(LOG, line("a"));
+    L.replay();
+    const p = L.currentPosition()!;
+    writeFileSync(join(DIR, "events.pos.json"), JSON.stringify(p));
+    expect(L.oldPosition()).toEqual(p);
+    L.dropOldPosition();
+    expect(existsSync(join(DIR, "events.pos.json"))).toBe(false);
+    expect(L.oldPosition()).toBeUndefined();
   });
 });
 

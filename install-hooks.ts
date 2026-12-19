@@ -17,7 +17,15 @@ import { basename, dirname, join, resolve } from "node:path";
 const SETTINGS = process.env.CSM_SETTINGS || join(homedir(), ".claude", "settings.json");
 const flag = process.argv.indexOf("--hook");
 const HOOK = flag > 0 && process.argv[flag + 1] ? resolve(process.argv[flag + 1]) : resolve(import.meta.dir, "hooks", "session-hook.sh");
-const MARK = "session-hook.sh";
+// Our hook, from any copy of this app (the app's own in ~/.claude-session-monitor, or a clone's):
+// a command that is just that script's path, quoted or not. Another tool's script with a name
+// like it (my-session-hook.sh, or a session-hook.sh in some other folder) isn't ours.
+const unquote = (c: string) => c.trim().replace(/^(["'])(.*)\1$/, "$2");
+const isOurHook = (c?: unknown) => {
+  if (typeof c !== "string") return false;
+  const path = unquote(c);
+  return path === HOOK || (path.endsWith("/hooks/session-hook.sh") && path.includes("claude-session-monitor"));
+};
 // The status line sits next to the hook. Settings hold one status line only, so it goes
 // in only when there is none, and it never replaces someone else's.
 const STATUS = join(dirname(HOOK), "statusline.sh");
@@ -56,7 +64,7 @@ const hooks: Record<string, Entry[]> =
 for (const event of Object.keys(hooks)) {
   if (!Array.isArray(hooks[event])) continue;
   hooks[event] = hooks[event]
-    .map((e) => (e && Array.isArray(e.hooks) ? { ...e, hooks: e.hooks.filter((h) => !h?.command?.includes(MARK)) } : e))
+    .map((e) => (e && Array.isArray(e.hooks) ? { ...e, hooks: e.hooks.filter((h) => !isOurHook(h?.command)) } : e))
     .filter((e) => !(e && Array.isArray(e.hooks)) || e.hooks.length > 0);
   if (hooks[event].length === 0) delete hooks[event];
 }

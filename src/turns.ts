@@ -7,7 +7,8 @@ import { type Session, sessions, bump, localToCli, appTitles } from "./state.ts"
 import { fastOf, modelOf, setStatus } from "./session.ts";
 import { readRange } from "./log.ts";
 import { HANDOFF_PENDING_MS } from "./config.ts";
-import { APP_SUMMARY_WAIT_MS, appWaits, applyAppAsk, hasAppFile, relativesOf } from "./desktop.ts";
+import { APP_SUMMARY_WAIT_MS, appWaits, applyAppAsk, hasAppFile, noteRelays, relativesOf } from "./desktop.ts";
+import { sameQuestion } from "./answers.ts";
 import { activeAgents, scanCommands } from "./agents.ts";
 import { pendingReminders } from "./tasks.ts";
 import { noteTurn } from "./stats.ts";
@@ -119,6 +120,35 @@ export function closingContext(s: Session): [Other[], string[]] {
   return [[...sids].map((sid) => ({ sid, local: localOf.get(sid), names: namesOf(sid) })), namesOf(s.sid)];
 }
 
+// The Claude Code ID of a session the Claude app names by its own ID, whole or its first
+// characters: none until the app's file for it says one.
+export function cliOf(key: string): string | undefined {
+  const exact = localToCli.get(key);
+  if (exact) return exact;
+  const hits = [...localToCli].filter(([local]) => local.startsWith(key));
+  return hits.length === 1 ? hits[0][1] : undefined;
+}
+const linksOf = (c: ReturnType<typeof classifyClosing> | undefined): Session["relayLinks"] =>
+  c?.links.length ? c.links.map((l) => ({ ...l, known: Boolean(cliOf(l.key)) })) : undefined;
+
+// A closing that linked a session the app hadn't started yet ("[Draft review](#local_…) is
+// paused before its first step. Open that session and approve its plan."): once the app gives
+// it a Claude Code ID, the closing is read again knowing it, and a request it passes on is
+// that session's from then on, as if it had been known at the turn's end.
+function relinkLate(s: Session) {
+  const late = s.relayLinks?.filter((l) => !l.known && cliOf(l.key));
+  if (!late?.length) return;
+  for (const l of late) l.known = true;
+  const last: LastTurn = s.tp && existsSync(s.tp) ? readLastTurn(s.tp) : { kind: "none" };
+  if (last.kind !== "text") return;
+  const c = classifyClosing(last.text!, ...closingContext(s));
+  s.relays = c.relays;
+  if (s.ask || s.relayed?.length) return; // the next-step box's question is its own
+  if (s.appAsk?.text && s.askText === s.appAsk.text) s.relayed = noteRelays(s, s.appAsk.text);
+  else if (c.ask && c.relayed.length) s.relayed = c.relayed;
+  if (s.relayed?.length) bump(s);
+}
+
 // A turn that asks you something on behalf of a session it links to is answered once that
 // session gets a message after the turn ended: you went there and answered. Or once that
 // session has moved on since and asks you nothing now: after a restart its messages from
@@ -126,7 +156,9 @@ export function closingContext(s: Session): [Other[], string[]] {
 const askingNow = (x: Session) => x.status === "waiting" || (x.status === "done" && x.outcome === "asks");
 export function checkRelayed() {
   for (const s of sessions.values()) {
-    if (s.status !== "done" || s.outcome !== "asks") continue;
+    // Closed too, while the app still marks its question: it needs you there (src/snapshot.ts).
+    if (s.outcome !== "asks" || !(s.status === "done" || (s.status === "ended" && appWaits(s)))) continue;
+    relinkLate(s);
     // Its closing said a session it starts will ask you: the side sessions started from it
     // since that turn began are where the questions are.
     if (!s.relayed?.length && s.relaysAhead) {
@@ -224,6 +256,7 @@ export function relinkRelays() {
     if (last.kind !== "text") continue;
     const c = classifyClosing(last.text!, ...closingContext(s));
     s.relays = c.relays;
+    s.relayLinks = linksOf(c);
     // What was saved with it wins where the closing alone can't tell (its next-step box isn't
     // read again, and the side sessions it relays to were found from its turn's start).
     s.relaysAhead = s.relaysAhead || (!s.ask && !c.ask && c.ahead) || undefined;
@@ -264,6 +297,7 @@ export function classifyTurn(s: Session) {
 // How the turn ended, from its closing and its next-step box.
 function readVerdict(s: Session, last: LastTurn, closing: ReturnType<typeof classifyClosing> | undefined) {
   s.relays = closing?.relays;
+  s.relayLinks = linksOf(closing);
   // Only when the turn asks nothing of its own: the question then came from the app's note.
   s.relaysAhead = (!s.ask && !closing?.ask && closing?.ahead) || undefined;
   s.relayed = undefined;
@@ -282,6 +316,10 @@ function readVerdict(s: Session, last: LastTurn, closing: ReturnType<typeof clas
   } else {
     s.outcome = "done";
   }
+  // Buttons held over a turn you didn't start (src/session.ts): back when it asks the same again.
+  const kept = s.kept;
+  s.kept = undefined;
+  if (kept && s.outcome === "asks" && !s.answers?.length && sameQuestion(kept.ask, s.ask ?? s.askText)) s.answers = kept.answers;
 }
 
 // A closed session whose turn was never read (it closed within a second of the turn's end,

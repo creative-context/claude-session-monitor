@@ -229,9 +229,14 @@ function endedIn(line: string, ended: Set<string>) {
   }
 }
 
+const COMMANDS_TAIL = 262144;
 export function openCommands(file: string, agent = false): Command[] {
   const size = statSync(file).size;
-  const from = Math.max(0, size - 262144);
+  const { started, ended } = commandsIn(file, Math.max(0, size - COMMANDS_TAIL), size, agent);
+  return [...started.values()].filter((c) => !ended.has(c.id));
+}
+// The background commands started in [from, size) and the ones said to have ended there.
+function commandsIn(file: string, from: number, size: number, agent: boolean) {
   const lines = readRange(file, from, size).split("\n");
   const described = new Map<string, { tool: string; detail?: string }>(); // Bash and Monitor calls, by tool-use ID
   const started = new Map<string, Command>();
@@ -266,7 +271,7 @@ export function openCommands(file: string, agent = false): Command[] {
       started.set(task, { id: task, at, detail: call.detail, ...(call.tool === "Monitor" ? { monitor: true } : {}), ...(watch > 0 ? { until: at + watch } : {}) });
     }
   }
-  return [...started.values()].filter((c) => !ended.has(c.id));
+  return { started, ended };
 }
 // The tasks the end of a transcript says ended, read again only when it grows. An agent's own
 // commands can end in its session's queue rather than in its transcript.
@@ -290,11 +295,23 @@ export function endedTasks(file: string): Set<string> {
 }
 const runs = (c: Command, now: number) => now - c.at < COMMAND_MAX_MS && (c.until == null || now < c.until);
 
+// A session's own commands. The first time, the transcript's last 256 KB; then it reads on from
+// where it stopped (with 256 KB before that, for a line cut there or a call whose result came
+// after it) and keeps the commands it knew that haven't ended, so a command started further back
+// than the last 256 KB, in a turn that then wrote a lot, still counts. Past COMMANDS_MORE of new
+// lines at once, or a transcript written anew, it starts over from the tail.
+const COMMANDS_MORE = 4 << 20;
 export function scanCommands(s: Session) {
   if (!s.tp || !existsSync(s.tp)) return;
   const size = statSync(s.tp).size;
-  if (s.commandsRead === size) return;
-  s.commands = openCommands(s.tp);
+  const was = s.commandsRead;
+  if (was === size) return;
+  const on = was != null && was < size && size - was <= COMMANDS_MORE;
+  const from = Math.max(0, (on ? was : size) - COMMANDS_TAIL);
+  const { started, ended } = commandsIn(s.tp, from, size, false);
+  const now = Date.now();
+  const kept = on && from > 0 ? (s.commands ?? []).filter((c) => !started.has(c.id) && !ended.has(c.id) && runs(c, now)) : [];
+  s.commands = [...kept, ...[...started.values()].filter((c) => !ended.has(c.id))];
   s.commandsRead = size;
 }
 

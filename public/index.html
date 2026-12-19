@@ -27,6 +27,13 @@
   /* No rubber band at its ends: a flick that ends at the top would drag the pinned usage tile
      down and back with the cards. */
   .content { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: none; margin: 0 -8px; padding: 0 8px 16px; scroll-padding-block: 32px; }
+  /* WebKit keeps the view still by following one element at its top. A card or a row can glide
+     to another place (a row whose session starts becomes a card in Active), and the list then went
+     after it, by itself. Only their group's box is followed, so what comes in above keeps the view
+     still and what moves away is let go (test/scroll-anchor.swift, in the system's WebKit). All
+     Sessions re-sorts its rows the same way. A drawer open under a card goes with it, so it isn't
+     followed either. While Last 7 Days glides, the page keeps the view still itself (holdView). */
+  .content :is(.card, .hrow, #dict) { overflow-anchor: none; }
   /* Where the view scrolls out of sight, it fades into the window (the design system's
      .scroll-fade), over the side gutters too; a card brought into view clears the fade. */
   .content > .scroll-fade { margin-inline: -8px; }
@@ -128,12 +135,18 @@
      place with a translate; the sticky top would then count Active's place twice and the
      meter would drop by it. The translate already holds that place, so no top meanwhile. */
   #week.is-animated .abody > .meter { top: 0 !important; }
+  /* The same lift fooled the list's top edge: each card's and row's view timeline reads where its
+     box is laid out, the layout's corner, not where the translate draws it, so with the list
+     scrolled every one of them sat under the edge for the glide and the list went dark. The page
+     draws the edge by hand meanwhile (scrollEdge), from where things are on screen. */
+  #week.is-animated :is(.card, .hrow, .group-head) { animation: none; }
   .meter[hidden] { display: none; }
   .meter.on-pace, .meter.plenty { --say: var(--color-text-green); }
   /* Ahead of pace, only the part above the blue line takes the color: how much too fast. */
   .meter.fast { --over: var(--color-text-orange); --say: var(--color-text-orange); }
   .meter.hot { --over: var(--color-warning); --say: var(--color-text-orange); }
   .meter.limit { --fill: var(--color-error); --over: var(--color-error); --say: var(--color-text-red); }
+  .meter.credits { --say: var(--color-text-primary); } /* the week is full, but credits are paying: not an alarm */
   .meter .m-lbl { font-size: var(--csm-text-meta); line-height: var(--csm-lh-meta); letter-spacing: 0.01em; color: var(--color-text-secondary); }
   /* The figure in rounded digits, like a gauge's reading. */
   /* The digits sit on the column's axis, over the day blocks; the % follows on the same
@@ -154,7 +167,11 @@
   .meter .m-seg { position: relative; align-self: stretch; width: 22px; border-radius: 2px; background: #FFFFFF0D; }
   .meter .m-row.past .m-seg, .meter .m-row.today .m-seg { background: #FFFFFF1C; }
   .meter .m-seg b { position: absolute; left: 0; right: 0; bottom: 0; height: 0; border-radius: inherit; background: var(--fill);
-    transition: height 380ms var(--ease-standard) var(--d, 0ms), background-color 450ms var(--ease-standard); }
+    transition: height 380ms var(--ease-standard) var(--d, 0ms), bottom 380ms var(--ease-standard) var(--d, 0ms), background-color 450ms var(--ease-standard); }
+  /* After a limit reset, the allowances that ended: spent, a quieter gray than the one in use. */
+  .meter, .wstrip { --spent: #C4C8CF5C; }
+  .meter .m-seg u { position: absolute; left: 0; right: 0; bottom: 0; height: 0; border-radius: inherit; background: var(--spent); text-decoration: none;
+    transition: height 380ms var(--ease-standard) var(--d, 0ms); }
   .meter .m-seg i { position: absolute; left: 0; right: 0; height: 0; border-radius: inherit; background: var(--over);
     transition: height 380ms var(--ease-standard) var(--d, 0ms), background-color 450ms var(--ease-standard); }
   /* Where the used part meets the part ahead of pace, under the blue line, the corners are straight. */
@@ -164,6 +181,7 @@
   .meter .m-now { position: absolute; left: -5px; right: -5px; height: 2px; margin-bottom: -1px; border-radius: 1px; background: var(--color-text-accent); box-shadow: 0 0 0 1.6px var(--color-background-body); z-index: 1; }
   .meter .m-say { font-size: var(--csm-text-body); line-height: var(--csm-lh-body); font-weight: var(--font-weight-heading); color: var(--say); }
   .meter .m-reset { margin-top: 1px; font-size: var(--csm-text-meta); line-height: var(--csm-lh-meta); color: var(--color-text-secondary); }
+  .meter .m-credit b { font-weight: var(--font-weight-heading); color: var(--color-text-primary); }
   /* Ahead of pace, when it runs out takes the reset's place, in the pace's color. */
   .meter .m-out, .wstrip .ws-out { color: var(--say); font-weight: var(--font-weight-heading); }
   .meter:focus-visible, .wstrip:focus-visible, .usage:focus-visible { outline: 2px solid var(--color-text-accent); outline-offset: 2px; border-radius: var(--radius-inner); }
@@ -189,6 +207,7 @@
   .uc-out .l { font-size: 11.5px; line-height: 15px; color: var(--color-text-secondary); }
   .uc-out .t { margin: 2px 0 -1px; font-size: 17px; line-height: 22px; font-weight: var(--font-weight-heading); letter-spacing: -0.01em; color: var(--color-text-orange); }
   .uc-out.limit .t { color: var(--color-text-red); }
+  .uc-out.fresh .t { color: var(--color-text-primary); } /* a limit reset gave you more: news, not a warning */
   .uc-chart { padding: 10px 10px 0; }
   .uc-out + .uc-chart { padding-top: 12px; }
   .uc-chart svg { display: block; overflow: visible; }
@@ -218,12 +237,12 @@
   @container list (max-width: 520px) { .meter { display: none; } }
   /* The fills carry their height from the first draw; only the very first time they grow
      from empty, in turn from the bottom. */
-  @starting-style { .meter.intro .m-seg b, .meter.intro .m-seg i { height: 0; } }
-  @media (prefers-reduced-motion: reduce) { .meter .m-seg b, .meter .m-seg i { transition: background-color 200ms linear; } }
+  @starting-style { .meter.intro .m-seg :is(b, i, u) { height: 0; } }
+  @media (prefers-reduced-motion: reduce) { .meter .m-seg :is(b, i, u) { transition: background-color 200ms linear; } }
   /* The week's reset (rollWeek): one clock draws the fills and the blue line, which travels
      across the days on its own. */
   .rolling :is(.m-week, .ws-days) { position: relative; }
-  .rolling :is(.m-seg, .ws-seg) :is(b, i) { transition: none; }
+  .rolling :is(.m-seg, .ws-seg) :is(b, i, u) { transition: none; }
   .week-roll-now { position: absolute; border-radius: 1px; background: var(--color-text-accent); box-shadow: 0 0 0 1.6px var(--color-background-body); z-index: 1; pointer-events: none; }
 
   /* The rest of the week sits a step back from the active zone. */
@@ -249,6 +268,18 @@
   /* A reminder's time and a "+1" never shrink; a long task name gives way first. */
   .tags .tag.sched { flex: none; }
   .tags .tag.made { flex: 0 100000 auto; min-width: 64px; }
+  /* A full footer, one step at a time (fitTags): the task to its icon, the agents' tokens,
+     side sessions to their count, the agents' time, then the names. */
+  .card .tags.f-task .tag.made { min-width: 0; flex: none; }
+  .card .tags.f-task .tag.made > span { display: none; }
+  .card .tags.f-sides .tag.sides .w, .card .tags.f-tok .ag-tok, .card .tags.f-time .ag-time { display: none; }
+  .card .tags.f-sides .tag.sides { flex: none; }
+  /* FIT_NAMES: beside "From …" or the agents' line, the folder keeps its name up to half the
+     footer, or more when the line beside it leaves room (fitTags), and the other one is cut first
+     ("From …" before the agents). Alone, it takes it all. */
+  .card .tags.f-names:has(> .tag.rel:not(.sides), > .tag.ag) > .tag.name { flex-shrink: 0; max-width: 50%; }
+  .card .tags.f-names .tag.rel:not(.sides) { flex-shrink: 100; }
+  /* /FIT_NAMES */
 
   /* The plan's progress, one segment per step: done, the one it's on, still to do. The
      row is taller than the 2 px line so its tooltip is easy to hover. */
@@ -315,7 +346,8 @@
   .hrow.live:is(.s-waiting, .s-asks) .hsched { color: var(--color-on-needs-text); } /* an amber row's icons in its ink, as its time and folder */
   /* A scheduled task a session set up: its tag on the card opens it in Scheduled. */
   .card .tags { gap: 14px; }
-  .card .tags .tag.name, .card .tags .tag.rel { background: none; padding: 0; color: var(--meta); }
+  .card .tags .tag.name, .card .tags .tag.rel, .card .tags .tag.mdl { background: none; padding: 0; color: var(--meta); }
+  .card .tags .tag.mdl { flex: none; } /* a task's model never shrinks; its folder gives way first */
   .card .tags .tag.rel { flex: 0 1 auto; min-width: 25px; cursor: pointer; }
   .card:is(.waiting, .asks, .needs):not(.stale) .detail svg.i { color: var(--meta); }
   .card .tags .tag.rel:hover { color: var(--obsidian-text-hover); }
@@ -325,10 +357,10 @@
   /* The step back is quicker than a card's own fade, so the spotlight keeps up with the
      pointer: only the opacity's time changes, the design system's other times stay. */
   .meter { transition: opacity 160ms var(--ease-standard); }
-  #content .card { transition-duration: 450ms, var(--duration-fast), 700ms, 160ms; }
-  #content .grid > .card { transition-duration: 450ms, var(--duration-fast), 0s, 160ms; }
-  #content .hrow { transition-duration: 450ms, 700ms, 160ms; }
-  @media (prefers-reduced-motion: reduce) { #content .card { transition-duration: 450ms, 160ms; } }
+  #content .card { transition-duration: var(--tint-fade, 450ms), var(--duration-fast), 700ms, 160ms; } /* the tint's time stays the design system's (.ink-flip sets it to 0) */
+  #content .grid > .card { transition-duration: var(--tint-fade, 450ms), var(--duration-fast), 0s, 160ms; }
+  #content .hrow { transition-duration: var(--tint-fade, 450ms), 700ms, 160ms; }
+  @media (prefers-reduced-motion: reduce) { #content .card { transition-duration: var(--tint-fade, 450ms), 160ms; } }
   :is(.rel-lit, .rel-self) .tags .tag.rel { color: var(--color-text-primary); background: none; }
   .card .tags .tag[data-show-task]:hover { color: var(--obsidian-text-hover); background: none; }
   /* On an amber card the foot tags stay in its dark ink: lit and pointed at, they go black. */
@@ -519,7 +551,18 @@
   .card.sent .detail, .card.sent .detail b { color: var(--color-text-primary); }
   .card > .sentline { height: 22px; box-sizing: content-box; font-size: var(--csm-text-meta); color: var(--meta); white-space: nowrap; }
   .sentline .say { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* Why a question can only be answered in the Claude app, next to its button, or under it when
+     the card is too narrow for both. */
+  .card > .ans:has(> .why) { flex-wrap: wrap; row-gap: 4px; }
+  .ans .why { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--csm-text-meta); line-height: 22px; color: var(--meta); }
   .sentline .a-b { flex: none; }
+  /* With the pencil and the mic at its end, a narrow foot gives way to them, so they stay at the
+     card's edge, where every card has them (fitAns): the second answer shrinks, and goes once no
+     letter of it fits, since an empty button would still send it; only then is the first answer,
+     or a failed send's Open, cut. The first doesn't shrink before that: a fraction of a pixel
+     less and its ellipsis takes whole letters. */
+  .card > .ans.f-sec > .sec { display: none; }
+  .card > :is(.ans, .sentline).f-pri > .a-b:not(.sec) { flex-shrink: 1; }
   /* A permission's ask under its wait: what it would run, open or fetch, one line in mono
      at the card's width (the whole of it in the tooltip). Allow and Deny are answers. */
   .card .detail .line[data-what] .txt { font-family: var(--font-family-mono); font-size: 11px; color: var(--color-text-primary); }
@@ -675,6 +718,7 @@
     .wstrip.fast { --over: var(--color-text-orange); --say: var(--color-text-orange); }
     .wstrip.hot { --over: var(--color-warning); --say: var(--color-text-orange); }
     .wstrip.limit { --fill: var(--color-error); --over: var(--color-error); --say: var(--color-text-red); }
+    .wstrip.credits { --say: var(--color-text-primary); }
     .wstrip .ws-fig { font-family: ui-rounded, var(--font-family-body); font-size: 26px; line-height: 28px; font-weight: var(--font-weight-heading); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--color-text-primary); }
     .wstrip .ws-fig small { font-size: 14px; letter-spacing: 0; color: var(--color-text-secondary); margin-left: 1px; }
     /* 9% keeps 74%'s room, so the days don't move as it changes: two tabular digits (about 0.63 em
@@ -689,6 +733,7 @@
     .wstrip .ws-seg b, .wstrip .ws-seg i { position: absolute; top: 0; bottom: 0; border-radius: inherit; }
     .wstrip .ws-seg b { left: 0; background: var(--fill); }
     .wstrip .ws-seg i { background: var(--over); }
+    .wstrip .ws-seg u { position: absolute; top: 0; bottom: 0; left: 0; border-radius: inherit; background: var(--spent); text-decoration: none; }
     .wstrip .ws-seg b.seam { border-top-right-radius: 0; border-bottom-right-radius: 0; }
     .wstrip .ws-seg i.seam { border-top-left-radius: 0; border-bottom-left-radius: 0; }
     .wstrip .ws-now { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--color-text-accent); box-shadow: 0 0 0 1.6px var(--color-background-body); z-index: 1; }
@@ -696,31 +741,24 @@
     .wstrip .ws-day.today .ws-dl { color: var(--color-text-primary); font-weight: var(--font-weight-heading); }
     .wstrip .ws-say { display: flex; flex-direction: column; align-items: flex-end; line-height: 15px; white-space: nowrap; }
     .wstrip .ws-pace { font-size: var(--csm-text-body); font-weight: var(--font-weight-heading); color: var(--say); }
+    .wstrip .ws-credit { font-size: var(--csm-text-meta); color: var(--color-text-secondary); }
 
     .grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 6px; }
     .hrow .tag.name { max-width: 30%; } /* earlier days: the folder gives way to the title */
-    .card { --dot: var(--color-text-disabled);
-      height: auto; display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; column-gap: 10px; align-items: start; padding: 10px 12px; }
-    .card.waiting, .card.asks { --dot: var(--color-text-orange); }
-    .card.error { --dot: var(--color-text-red); }
-    .card.done { --dot: var(--color-text-green); }
-    .group:not(.active) .card.done, .card.stale { --dot: var(--color-text-disabled); }
-    /* An old question or error keeps a dimmer dot of its color, as its tag did. */
-    .card.stale.asks, .card.stale.waiting { --dot: color-mix(in srgb, var(--color-text-orange) 55%, transparent); }
-    .card.stale.error { --dot: color-mix(in srgb, var(--color-text-red) 55%, transparent); }
-    .card::before { content: ""; grid-column: 1; grid-row: 1; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--dot); }
-    /* The top line keeps a box of its own in the row's third column, holding only the time: with
+    /* The state reads in the card's color: no dot before the title, so its words have the room. */
+    .card { height: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: start; padding: 10px 12px; }
+    /* The top line keeps a box of its own in the row's second column, holding only the time: with
        display: contents, Last 7 Days' layout motion placed its parts by a box that isn't there,
        and the time and the pin jumped 16 px while the cards glided. */
-    .card > .top { grid-column: 3; grid-row: 1; height: auto; }
+    .card > .top { grid-column: 2; grid-row: 1; height: auto; }
     .card > .top > .time { line-height: 17px; }
-    .card > .top > .tag { display: none; } /* the state reads in the row's tint and dot, and VoiceOver says it */
+    .card > .top > .tag { display: none; } /* the state reads in the row's tint, and VoiceOver says it */
     .card .time .cloud-at { display: inline-flex; align-items: center; margin-right: 5px; opacity: 0.85; } /* the state's cloud, now that its tag is gone */
     .card > .top > .time > :is(.meta, .msep) { display: none; } /* a row keeps the model to its time's tooltip */
-    .card > .title { grid-column: 2; grid-row: 1; margin: 0; font-size: 13px; line-height: 17px; -webkit-line-clamp: 2; }
-    .card > .detail { grid-column: 2 / 4; grid-row: 2; margin-top: 2px; font-size: var(--csm-text-body); line-height: var(--csm-lh-body); }
-    .card > .tags { grid-column: 2 / 4; grid-row: 3; margin-top: 7px; gap: 14px; padding: 0; white-space: nowrap; }
-    .card > .bar { grid-column: 2 / 4; grid-row: 4; margin-top: 9px; padding: 0; }
+    .card > .title { grid-column: 1; grid-row: 1; margin: 0; font-size: 13px; line-height: 17px; -webkit-line-clamp: 2; }
+    .card > .detail { grid-column: 1 / 3; grid-row: 2; margin-top: 2px; font-size: var(--csm-text-body); line-height: var(--csm-lh-body); }
+    .card > .tags { grid-column: 1 / 3; grid-row: 3; margin-top: 7px; gap: 14px; padding: 0; white-space: nowrap; }
+    .card > .bar { grid-column: 1 / 3; grid-row: 4; margin-top: 9px; padding: 0; }
     .card:has(.bar) .tags { display: flex; }
     /* The tags as one line of facts: icon and text, no boxes; the last one takes what's left. */
     .card .tags .tag, .card .tags .tag.name, .card .tags .tag.rel { background: none; padding: 0; height: auto; flex: none; gap: 5px; min-width: 0; }
@@ -730,12 +768,13 @@
     .card .tags .tag svg { opacity: 0.75; }
     .card .tags .tag[data-show-task]:hover { background: none; }
     /* A question's answers sit under it, in the tags' place: the row grows only then. */
-    .card > .ans, .card > .sentline { grid-column: 2 / 4; grid-row: 3; margin-top: 8px; padding: 0; }
+    .card > .ans, .card > .sentline { grid-column: 1 / 3; grid-row: 3; margin-top: 8px; padding: 0; }
   }
 
   /* ---------- strip: a sliver of the screen (under 300 pt, down to 171) ----------
      Only what a glance needs: how many need you, the week in two lines, and each session
-     as its dot, title, time and question. Folders, relations and earlier rows' details go. */
+     as its title, time and question. Folders, relations and earlier rows' details go. The time
+     and the pin stay at the title's right, as in a wider window, down to 250 pt (below). */
   @media (max-width: 299px) {
     header .name, .link span, .group-head .hint { display: none; }
     #counts .tag:not(.s-waiting) { display: none; } /* only what needs you */
@@ -745,9 +784,7 @@
     .wstrip .ws-fig { font-size: 22px; line-height: 24px; }
     .card { padding: 9px 10px; column-gap: 8px; }
     .card > .tags, .card:has(.bar) > .tags { display: none; }
-    .card > .top { grid-column: 2; grid-row: 2; margin: 2px 0 0; justify-self: start; }
-    .card > .title { grid-column: 2 / 4; }
-    .card > .detail { grid-column: 2 / 4; grid-row: 3; }
+    .card .time .upd { display: none; } /* a cloud session's "updated": its cloud says it */
     .card > .bar, .card > .ans, .card > .sentline { grid-row: 4; }
     /* The tags go, and only the mic stays on their line. */
     .card > .tags:has(.mic-b, .type-b) { display: flex; grid-row: 4; } /* under the detail, not over it */
@@ -765,6 +802,14 @@
     header .seg button { padding: 0 3px; } /* four views */
     header .spacer { display: none; } /* no room to spare in a strip, and its gap is the counts' */
     header .pinf .n { display: none; }
+  }
+
+  /* The strip's narrowest: next to the time and the pin, a title would keep only a few letters,
+     so it has the card's width and they go under it, at the right. */
+  @media (max-width: 249px) {
+    .card > .top { grid-column: 1 / 3; grid-row: 2; margin: 2px 0 0; justify-self: end; }
+    .card > .title { grid-column: 1 / 3; }
+    .card > .detail { grid-row: 3; }
   }
   /* A count's menu starts on its rows: the count above already says what they are. Its head shows
      only in a tight header, where the count is a bare number. */
@@ -838,7 +883,9 @@
 
   const $content = document.getElementById("content");
   // A bug hunt: the list sometimes seems to scroll on its own. Each scroll of the list that no
-  // wheel, key, touch or press made in the 0.7 s before goes into this window's local storage
+  // wheel, key, touch or press made in the 0.7 s before goes into this window's local storage, and so
+  // does one from the wheel or trackpad while another window is in front (macOS scrolls the window
+  // under the pointer even when it's in the back, which can look as if the list moved by itself),
   // (csm-scroll-log, the last 40), with numbers only: when, from where to where, the list's
   // height before and after, and what the page itself did in the 1.5 s before (an update, a
   // glide, a view, a filter, the drawer). Nothing else, and nothing leaves the Mac. Off unless the
@@ -850,16 +897,23 @@
   // Called as the page starts something that may move the list: its height then is the "before".
   const scrollCause = (why) => { if (scrollOn) { scrollWhy.at = performance.now(); scrollWhy.why = why; scrollWhy.h = $content.scrollHeight; } };
   if (scrollOn) {
-    let userAt = -1e9, lastTop = $content.scrollTop;
-    const mark = () => { userAt = performance.now(); };
+    let userAt = -1e9, userKind = "", lastTop = $content.scrollTop;
+    // A wheel, a touch or a key that scrolls moves the list itself; a press or another key doesn't,
+    // so a scroll right after one (an answer from a card lets the cards glide at once) is kept, marked.
+    const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+    const mark = (e) => { userAt = performance.now(); userKind = e.type === "keydown" ? (SCROLL_KEYS.has(e.key) ? "scroll key" : "key") : e.type; };
     for (const ev of ["wheel", "pointerdown", "touchstart", "keydown"]) addEventListener(ev, mark, { capture: true, passive: true });
     addEventListener("resize", () => scrollCause("resize"));
     $content.addEventListener("scroll", () => {
       const now = performance.now(), top = $content.scrollTop, h = $content.scrollHeight;
-      if (Math.abs(top - lastTop) >= 2 && now - userAt > 700) {
+      const soon = now - userAt <= 700;
+      const back = soon && userKind === "wheel" && !document.hasFocus();
+      const after = soon && (userKind === "pointerdown" || userKind === "key") ? (userKind === "key" ? "after a key" : "after a press") : "";
+      const byYou = soon && !after && !back;
+      if (Math.abs(top - lastTop) >= 2 && !byYou) {
         const e = { t: new Date().toLocaleTimeString("en-US", { hour12: false }), from: Math.round(lastTop), to: Math.round(top), h0: Math.round(scrollWhy.h || h), h: Math.round(h),
           box: $content.clientHeight, did: now - scrollWhy.at < 1500 ? `${scrollWhy.why} ${Math.round(now - scrollWhy.at)} ms before` : "",
-          view, drawer: dict?.phase ?? "", held: Boolean(held), focused: document.hasFocus(), inside: appInside };
+          view, drawer: dict?.phase ?? "", held: Boolean(held), focused: document.hasFocus(), inside: appInside, ...(back ? { by: "wheel in the back" } : after ? { by: after } : {}) };
         try {
           const log = JSON.parse(localStorage.getItem("csm-scroll-log") || "[]");
           log.push(e);
@@ -890,14 +944,15 @@
   }
   // The list's top edge (data-scroll-edge="whole"): a card or row going under it is cut at the edge
   // line and fades as it goes, a group head only fades. The design system draws it from each card's
-  // own view timeline, in the scroll's own frame. Where that isn't supported, or under Reduce Motion
-  // (which stops every animation), this does it: data-edge="up" on what crosses the edge, how much
-  // of it is past in --cut and how much it still shows in --sf. Top only.
+  // own view timeline, in the scroll's own frame. Where that isn't supported, under Reduce Motion
+  // (which stops every animation), and while Last 7 Days glides (a view timeline doesn't see the
+  // glide's translate), this does it: data-edge="up" on what crosses the edge, how much of it is
+  // past in --cut and how much it still shows in --sf. Top only. During a glide it runs on every
+  // frame, so it writes only what changed.
   const noMotion = matchMedia("(prefers-reduced-motion: reduce)");
   function scrollEdge() {
-    const crossing = $content.querySelectorAll("[data-edge]");
-    if (CSS.supports("animation-timeline: view()") && !noMotion.matches) {
-      for (const e of crossing) { delete e.dataset.edge; e.style.removeProperty("--cut"); e.style.removeProperty("--sf"); }
+    if (CSS.supports("animation-timeline: view()") && !noMotion.matches && !$week.classList.contains("is-animated")) {
+      for (const e of $content.querySelectorAll("[data-edge]")) { delete e.dataset.edge; e.style.removeProperty("--cut"); e.style.removeProperty("--sf"); }
       return;
     }
     const els = [...$content.querySelectorAll(".card, .hrow, .group-head")];
@@ -905,11 +960,14 @@
     const rects = els.map((e) => e.getBoundingClientRect());
     els.forEach((e, i) => {
       const r = rects[i], top = box.top - r.top, bottom = r.bottom - box.bottom, cut = Math.max(0, top, bottom);
-      e.style.removeProperty("--cut"); e.style.removeProperty("--sf"); delete e.dataset.edge;
-      if (!r.height || cut <= 0 || cut >= r.height || bottom > top) return;
-      e.dataset.edge = "up";
-      e.style.setProperty("--cut", cut.toFixed(1) + "px");
-      e.style.setProperty("--sf", Math.max(0, 1 - cut / r.height / 0.7).toFixed(3));
+      if (!r.height || cut <= 0 || cut >= r.height || bottom > top) {
+        if ("edge" in e.dataset) { delete e.dataset.edge; e.style.removeProperty("--cut"); e.style.removeProperty("--sf"); }
+        return;
+      }
+      const px = cut.toFixed(1) + "px", sf = Math.max(0, 1 - cut / r.height / 0.7).toFixed(3);
+      if (e.dataset.edge !== "up") e.dataset.edge = "up";
+      if (e.style.getPropertyValue("--cut") !== px) e.style.setProperty("--cut", px);
+      if (e.style.getPropertyValue("--sf") !== sf) e.style.setProperty("--sf", sf);
     });
   }
   $content.addEventListener("scroll", () => { fades($content); scrollEdge(); }, { passive: true });
@@ -1160,27 +1218,29 @@
     const out = [];
     const mic = micHtml(s);
     if (s.project) out.push(tag(`${ICON.folder}<span>${esc(s.project)}</span>`, "name", s.project));
-    // Relatives: where it came from, or how many side sessions it started. The name gives
-    // way first when the footer is full, down to the icon; hovering the card outlines the
-    // other one, and a click opens it.
+    // Relatives: where it came from, or how many side sessions it started (their count alone
+    // when the footer is full, fitTags); hovering the card outlines the other one, and a click
+    // opens it.
     if (s.from) out.push(`<span class="tag rel ctl" data-open-sid="${esc(s.from.sid)}" title="${esc(relTip(s, "from"))}">${ICON.branch}<span>From ${esc(s.from.title)}</span></span>`);
-    if (s.sides) out.push(`<span class="tag rel ctl" data-open-sid="${esc(s.sides[0].sid)}" title="${esc(relTip(s, "sides"))}">${ICON.branch}<span>${s.sides.length === 1 ? "1 side session" : `${s.sides.length} side sessions`}</span></span>`);
+    if (s.sides) out.push(`<span class="tag rel sides ctl" data-open-sid="${esc(s.sides[0].sid)}" title="${esc(relTip(s, "sides"))}">${ICON.branch}<span>${s.sides.length}<span class="w"> side session${s.sides.length === 1 ? "" : "s"}</span></span></span>`);
     const wf = s.workflows?.[0];
     if (wf || s.agentCount) {
       const tokens = wf?.tokens || (s.agents || []).reduce((n, a) => n + (a.tokens || 0), 0);
       const since = agentsSince(s);
+      // Each in its own span: a full footer drops the tokens, then the time (fitTags).
       const bits = [
-        s.agentCount ? plural(s.agentCount, "agent", "agents") : "",
-        wf && !s.background && wfNamed(wf) ? wf.name : "",
-        since ? span(since) : "",
-        tokens ? `${kTokens(tokens)} tokens` : "",
-      ].filter(Boolean);
+        [s.agentCount ? plural(s.agentCount, "agent", "agents") : "", ""],
+        [wf && !s.background && wfNamed(wf) ? wf.name : "", ""],
+        [since ? span(since) : "", "ag-time"],
+        [tokens ? `${kTokens(tokens)} tokens` : "", "ag-tok"],
+      ].filter(([x]) => x);
       const tip = [
         wf ? `Workflow ${wf.name}` : "", wf?.description,
         since ? `Running for ${span(since)}` : "", tokens ? `${kTokens(tokens)} tokens` : "", "",
         ...(s.agents || []).map((a) => `${a.label || "Agent"}${a.phase ? ` (${a.phase})` : ""}${a.tokens ? ` · ${kTokens(a.tokens)} tokens` : ""}`),
       ].filter((x) => x !== undefined).join("\n").trim();
-      out.push(tag(`${wf ? ICON.flow : ICON.agents}<span>${esc(bits.join(" · "))}</span>`, "", tip));
+      const words = bits.map(([x, c], i) => (c ? `<span class="${c}">${i ? " · " : ""}${esc(x)}</span>` : `${i ? " · " : ""}${esc(x)}`)).join("");
+      out.push(tag(`${wf ? ICON.flow : ICON.agents}<span>${words}</span>`, "ag", tip));
     }
     if (s.reminder) out.push(tag(`${ICON.wake}<span>${esc(shortWhen(s.reminder.at))}${s.reminder.more ? ` +${s.reminder.more}` : ""}</span>`, "sched", wakeTip(s.reminder)));
     const made = s.made || [];
@@ -1219,10 +1279,12 @@
   // to take your words (the Claude app closed its session, or its mod isn't installed). It needs
   // you still, so its foot says where to answer, and a click opens the session there.
   const openToAnswer = (s) => s.kind !== "task" && !isCloud(s) && s.status === "asks" && s.needsYou && !answerable(s) && !replied(s) && !s.canAnswer && !s.canSay;
-  const openFoot = (s) => `<div class="ans"><span class="a-b ctl pri opens" data-open-sid="${esc(s.sid)}" title="Opens the session: answer there"><span>Open to answer</span><span class="oi">${ICON.open}</span></span></div>`;
+  // One the Claude app paused (its process is gone) says so next to the button.
+  const PAUSED_WORDS = "Paused by the Claude app";
+  const openFoot = (s) => `<div class="ans"><span class="a-b ctl pri opens" data-open-sid="${esc(s.sid)}" title="${s.paused ? "The Claude app paused this session: open it to answer there" : "Opens the session: answer there"}"><span>Open to answer</span><span class="oi">${ICON.open}</span></span>${s.paused ? `<span class="why">${PAUSED_WORDS}</span>` : ""}</div>`;
   // VoiceOver: what the answers are, and what a click or ⌘↩ does with the first.
   function answerWords(s) {
-    if (openToAnswer(s)) return ["Open to answer opens the session to answer there"];
+    if (openToAnswer(s)) return [s.paused ? `${PAUSED_WORDS}. Open to answer opens it to answer there` : "Open to answer opens the session to answer there"];
     if (replied(s) && s.reply.state === "failed") return [`Couldn't send your answer “${s.reply.text}”`];
     if (replied(s)) return [s.reply.state === "pending" ? "Sending your answer" : SENT_WORDS];
     if (!answerable(s)) return canMic(s) ? ["You can dictate an answer"] : [];
@@ -1240,7 +1302,8 @@
       method: "POST", headers: actHeaders(), body: JSON.stringify({ i }),
     }).catch(() => null);
     // 409: no mod is there to take it after all. Anything else unexpected: answer there.
-    if (r?.status !== 204) openSession(sid);
+    if (r?.status === 204) answeredFromCard();
+    else openSession(sid);
   }
 
   // A permission's Allow and Deny, in the folder's place as a question's answers are. A click
@@ -1278,7 +1341,8 @@
     }).catch(() => null);
     permitBusy.delete(sid);
     // 409: settled in the meantime (answered in its dialog, or it moved on). Anything else: answer there.
-    if (r?.status !== 204) openSession(sid);
+    if (r?.status === 204) answeredFromCard();
+    else openSession(sid);
   }
 
   // ---------------------------------------------------------------- dictation
@@ -1543,6 +1607,8 @@
     }
     const say = { listening: "Listening", sending: "Sending", review: dict.note || "", error: DICT_ERRORS[dict.error] || "" }[phase];
     if (say) announceDict(say);
+    // Nothing left to write: the list lets go, once the pointer isn't on the drawer or a card (after the draw this may come from).
+    if (phase === "error") queueMicrotask(releaseHold);
   }
   const announceDict = (words) => { const a = document.getElementById("announce"); if (a) a.textContent = words; };
   function startDict(sid) {
@@ -1567,18 +1633,25 @@
     try { dictBridge()?.postMessage({ cmd: "stop" }); } catch {}
     dictPhase("stopping");
   }
+  // The app stops listening when its words go nowhere: the drawer closed, the session moved on, or
+  // another card's pencil took over. Once it has its final words, it has already stopped.
+  function quietMic() {
+    if (dict && (dict.phase === "listening" || dict.phase === "stopping") && !dict.heard) { try { dictBridge()?.postMessage({ cmd: "cancel" }); } catch {} }
+  }
   // The pencil: the same drawer, straight to its text box, empty, to write the answer. From a
   // dictation on that card it takes the words heard so far, to fix and send (the app stops
   // listening). Pressed again, it closes, as the mic does.
   function startType(sid) {
     const s = live.get(sid);
-    if (!s || !canMic(s)) return;
+    // While an answer is on its way the pencil waits: it would open the words again to send,
+    // though they had already gone.
+    if (!s || !canMic(s) || dict?.phase === "sending") return;
     if (dict?.sid === sid && dict.typed) return endDict();
     let text = "";
     if (dict?.sid === sid) {
-      if ((dict.phase === "listening" || dict.phase === "stopping") && !dict.heard) { try { dictBridge()?.postMessage({ cmd: "cancel" }); } catch {} }
+      quietMic();
       text = dict.phase === "error" && dict.error !== "moved" ? "" : dict.text || "";
-    } else if (dict) closeDict();
+    } else if (dict) { quietMic(); closeDict(); }
     disarmDict();
     hidePop(); // one popover at a time
     if (dict?.sid === sid) Object.assign(dict, { typed: true, text, heard: false, viaPhrase: false });
@@ -1607,12 +1680,14 @@
       setTimeout(() => { el.remove(); if (dictUnder === was) { dictUnder = null; syncMic(); } }, DICT_OUT);
     }
     syncMic();
+    // The drawer goes from under the pointer, and the hold the pointer made on it goes too.
+    if (onDict) { onDict = false; clearTimeout(holdTimer); holdPointer = false; }
     setTimeout(releaseHold, el ? DICT_OUT : 0);
   }
   function endDict(focusBack = true) {
     if (!dict) return;
     const sid = dict.sid, typed = dict.typed;
-    if ((dict.phase === "listening" || dict.phase === "stopping") && !dict.heard) { try { dictBridge()?.postMessage({ cmd: "cancel" }); } catch {} }
+    quietMic();
     const hadFocus = dictEl?.contains(document.activeElement);
     closeDict();
     render();
@@ -1633,7 +1708,7 @@
       method: "POST", headers: actHeaders(), body: JSON.stringify({ text: text.slice(0, 1000), since }),
     }).catch(() => null);
     if (dict?.sid !== sid || dict.phase !== "sending") return;
-    if (r?.status === 204) return endDict(true); // the card shows Sending…, then Sent
+    if (r?.status === 204) { answeredFromCard(false); return endDict(true); } // the card shows Sending…, then Sent
     dictPhase("review", { note: "Couldn't send. Try again, or open it." });
   }
   function dictAct(act) {
@@ -1651,7 +1726,7 @@
     if (!s || !(s.status === "asks" || s.status === "done" || s.status === "error") || s.since !== dict.since) movedOn();
   }
   function movedOn() {
-    if ((dict.phase === "listening" || dict.phase === "stopping") && !dict.heard) { try { dictBridge()?.postMessage({ cmd: "cancel" }); } catch {} }
+    quietMic();
     if (!live.get(dict.sid)) return endDict(false); // its card is gone too
     dictPhase("error", { error: "moved" });
   }
@@ -1782,6 +1857,11 @@
     pinsShown();
     if (view === "history" && pinnedOnly) loadHistory(true);
   }
+  // A filter that hides the card being answered closes its drawer, as another view does: hidden,
+  // Return or the end phrase would still have sent the words to a card that isn't on screen.
+  function dropHiddenDict() {
+    if (dict && dict.phase !== "sending" && !cards.get(dict.sid)?.isConnected) endDict(false);
+  }
   function setPinnedOnly(on) {
     on = Boolean(on);
     if (on !== pinnedOnly) {
@@ -1793,6 +1873,7 @@
       scrollCause("filter");
       $content.scrollTop = 0;
       render();
+      dropHiddenDict();
       if (view === "history") { renderHistory(); loadHistory(true); }
     }
     pinsShown();
@@ -1850,6 +1931,7 @@
       scrollCause("filter");
       $content.scrollTop = 0;
       render();
+      dropHiddenDict();
       if (view === "history") { renderHistory(); loadHistory(true); }
     }
     pinsShown();
@@ -1890,27 +1972,119 @@
 
   const cards = new Map(); // sid → card element, kept between updates
   let weekLayout = null; // anime.js layout for Last 7 Days, once its module has loaded
+  // Cards, rows and the week's meter carry data-layout-leaf: the layout moves each as one box and
+  // leaves its parts alone (tools/anime-leaf.ts). Going into them, it measured every part of every
+  // row, and hid a card's parts drawn again (or a new state's mark) until halfway through the glide.
+  // What changes while the cards glide waits until they're most of the way there (GLIDE_ON of the
+  // way, by time), when they're slow, and glides on from where they are: starting over at full
+  // speed jolted them, or stopped them dead, and waiting for the landing left them standing still.
+  const GLIDE_ON = 0.85;
+  let glideOn = false, glideAgain = false, glideOff = 0, glideSoon = 0, glideAt = 0, glideMs = 400;
+  // What faded out is gone now: a card that comes back right away is drawn once, not beside its
+  // hidden old self.
+  const dropLeft = () => $week.querySelectorAll("[data-leaving]").forEach((el) => el.remove());
+  function glideDone() {
+    clearTimeout(glideOff);
+    glideOn = false;
+    dropLeft();
+    if (glideAgain) { glideAgain = false; clearTimeout(glideSoon); render(); }
+  }
+  function glideLater(ms) {
+    glideAgain = true;
+    clearTimeout(glideSoon);
+    glideSoon = setTimeout(() => { if (glideAgain) { glideAgain = false; dropLeft(); render(); } }, ms);
+  }
+  // While the layout glides it takes the cards, rows and sections out of the flow and puts them
+  // back at the end, and WebKit stops keeping the view still: what you were reading slid down as
+  // cards came in above, then jumped back, or not all the way near the end of the list. For the
+  // glide the page keeps it still itself, the way WebKit does otherwise: the section at the top of
+  // the view stays where it is on screen, frame by frame, so what comes in above or leaves above
+  // doesn't move it, and a card or a row that moves away is let go. At the very top the list
+  // doesn't hold (new cards push down, as they do without the glide), and a wheel, a touch, a key
+  // that scrolls or anything else that moves the list drops the hold (test/scroll-anchor.swift,
+  // in the system's WebKit).
+  let viewHold = null;
+  function holdView() {
+    if (viewHold) clearTimeout(viewHold.timer);
+    viewHold = null;
+    $content.style.overflowAnchor = "";
+    if ($content.scrollTop <= 0 || view !== "week") return null;
+    // The section at the view's top and the ones after it, in order: one that leaves in this
+    // update hands the hold to the next one still there.
+    const top = $content.getBoundingClientRect().top;
+    const marks = [...$week.querySelectorAll(".group")].filter((g) => !("leaving" in g.dataset))
+      .map((g) => [g, g.getBoundingClientRect()]).filter(([, r]) => r.bottom > top + 1).map(([g, r]) => [g, r.top]);
+    if (!marks.length) return null;
+    $content.style.overflowAnchor = "none";
+    return (viewHold = { marks, timer: 0 });
+  }
+  function keepView(hold) {
+    if (!hold || hold !== viewHold) return;
+    // Something else moved the list since the last frame (another view, back to the top, the
+    // scroll bar), or Last 7 Days is gone: that wins, and the hold lets go.
+    if (view !== "week" || (hold.left !== undefined && Math.abs($content.scrollTop - hold.left) > 1)) return letView(hold, false);
+    const mark = hold.marks.find(([g]) => g.isConnected && !("leaving" in g.dataset));
+    const d = mark ? mark[0].getBoundingClientRect().top - mark[1] : 0;
+    if (Math.abs(d) >= 0.5) $content.scrollTop += d;
+    hold.left = $content.scrollTop;
+  }
+  // The glide's end: the last step in the flow again, then WebKit keeps the view as before. It
+  // still has the element it followed before the glide and would pull the list to put that back
+  // where it was (a row that left above the view: the list jumped by its height once it had
+  // glided); a step of the list and back makes it choose again from where things are now.
+  function letView(hold, last = true) {
+    if (!hold || hold !== viewHold) return;
+    if (last) keepView(hold);
+    if (hold !== viewHold) return; // it let go there
+    clearTimeout(hold.timer);
+    viewHold = null;
+    const at = $content.scrollTop;
+    $content.scrollTop = at >= 1 ? at - 1 : at + 1;
+    $content.scrollTop = at;
+    $content.style.overflowAnchor = "";
+  }
+  const SCROLL_KEYS_HOLD = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+  for (const ev of ["wheel", "touchstart", "keydown"]) {
+    addEventListener(ev, (e) => { if (viewHold && (e.type !== "keydown" || SCROLL_KEYS_HOLD.has(e.key))) letView(viewHold, false); }, { capture: true, passive: true });
+  }
   let weekShape = ""; // which sessions are in which section, in order, at the last draw
   let weekShown = ""; // the same, in the order on screen
-  // Last 7 Days holds still while you point at a card or a row, or dictate on a card: what's
-  // there keeps its place (its content still changes), something new waits at the end of its
-  // section, and once the pointer has left for a moment everything glides where it belongs.
+  // Last 7 Days holds still while you point at a card or a row (or the drawer under a card), or
+  // dictate or write on a card: what's there keeps its place (its content still changes),
+  // something new waits at the end of its section, and once the pointer has left for a moment
+  // everything glides where it belongs. A drawer that only says why nothing went (the session
+  // moved on, the mic stopped) doesn't hold it: there's nothing left to write.
+  // Once you answer from a card your click is done: the list lets go at once and stays free a
+  // few seconds, while the session takes the answer and its card moves where it now belongs.
   let weekOrder = new Map(); // sid → [section, index], as last drawn
   let held = null; // the same, from when the hold began
   let holdPointer = false;
+  let onDict = false; // the pointer is on the drawer: when the drawer goes, so does the hold it made
   let holdTimer = 0;
-  const HOLD_DELAY = 500;
-  function holdStart() { clearTimeout(holdTimer); holdPointer = true; if (!held) held = new Map(weekOrder); }
+  const HOLD_DELAY = 200;
+  const HOLD_OFF_MS = 4000;
+  let holdOffUntil = 0;
+  function holdStart() { if (Date.now() < holdOffUntil) return; clearTimeout(holdTimer); holdPointer = true; if (!held) held = new Map(weekOrder); }
+  // now: let go at once (a button, Allow or Deny); without it, the composer's close lets go as it leaves.
+  function answeredFromCard(now = true) {
+    holdOffUntil = Date.now() + HOLD_OFF_MS;
+    clearTimeout(holdTimer);
+    holdPointer = false;
+    if (now) releaseHold();
+  }
   function holdEnd(now = false) {
     clearTimeout(holdTimer);
     if (!holdPointer) return;
     const go = () => { holdPointer = false; releaseHold(); };
     if (now) go(); else holdTimer = setTimeout(go, HOLD_DELAY);
   }
+  const writing = () => Boolean(dict) && dict.phase !== "error";
   function releaseHold() {
-    if (holdPointer || dict || !held) return;
+    if (holdPointer || writing() || !held) return;
     held = null;
-    if (view === "week") renderWeek();
+    if (view !== "week") return;
+    renderWeek();
+    chaseDict(); // a drawer still open goes with its card
   }
   let weekMeterOn = false; // whether the week's column stood beside the cards at the last draw
   const groups = new Map(); // section id → section element
@@ -1944,11 +2118,23 @@
   // always says it.
   const PM_MARK = { default: "Ask", acceptEdits: "Edits", plan: "Plan", auto: "Auto", bypassPermissions: "Bypass", dontAsk: "No asks" };
   const PM_WORDS = { default: "Asks before acting", acceptEdits: "Accepts edits on its own", plan: "Plan mode", auto: "Auto mode", bypassPermissions: "Bypasses permissions", dontAsk: "Never asks" };
-  let pmHidden = "default";
-  function usualPm(list) {
+  // The usual mode is the one most of the sessions of the last 24 hours use (all of the week's if
+  // none ran that recently), and a tie keeps the one it was: counted over the whole week, two
+  // modes in use as often turned the usual one back and forth as sessions came and went, and
+  // every card showed its mode and hid it again. On a tie with no usual one yet, the mode of the
+  // session that ran last.
+  let pmHidden = "";
+  const PM_RECENT = 24 * 3600e3;
+  function usualPm(list, was = pmHidden) {
+    const all = list.filter((s) => s.pm && s.kind !== "task" && !isCloud(s));
+    const recent = all.filter((s) => now() - s.last < PM_RECENT);
     const n = new Map();
-    for (const s of list) if (s.pm && s.kind !== "task" && !isCloud(s)) n.set(s.pm, (n.get(s.pm) || 0) + 1);
-    return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] || "default";
+    for (const s of recent.length ? recent : all) n.set(s.pm, (n.get(s.pm) || 0) + 1);
+    const top = Math.max(0, ...n.values());
+    if (!top) return was || "default";
+    if (n.get(was) === top) return was;
+    const tied = [...n].filter(([, k]) => k === top).map(([pm]) => pm);
+    return (recent.length ? recent : all).filter((s) => tied.includes(s.pm)).sort((a, b) => b.last - a.last)[0].pm;
   }
   // Fast mode's mark: fast forward, two filled triangles, with no box.
   const FAST = `<svg viewBox="0 0 11 8" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0 5.5 4 0 8Z M5.5 0 11 4 5.5 8Z"/></svg>`;
@@ -2060,11 +2246,70 @@
     clearTimeout(snapTimer);
     snapTimer = setTimeout(() => { for (const el of cards.values()) { const m = el.isConnected && el.querySelector(":scope > .top > .time > .meta"); if (m) snapMeta(m); } }, delay);
   }
-  const metaFit = typeof ResizeObserver === "function" ? new ResizeObserver((es) => es.forEach((e) => fitMeta(e.target))) : null;
+  // A full footer gives way one tag at a time, rather than cutting them all: the task it set
+  // up goes to its icon, the agents' line drops its tokens, the side sessions go to their
+  // count, the agents' line drops its time; only then are the names cut (FIT_NAMES says how).
+  // Again whenever the card changes size or its footer changes.
+  const FIT_TAGS = ["f-task", "f-tok", "f-sides", "f-time", "f-names"];
+  function fitTags(el) {
+    const t = el.querySelector(":scope > .tags");
+    if (!t) return;
+    t.classList.remove(...FIT_TAGS);
+    const name = t.querySelector(":scope > .tag.name");
+    name?.style.removeProperty("max-width");
+    const cut = () => {
+      if (!t.getClientRects().length) return false; // hidden: the plan's bar is in its place
+      const edge = t.getBoundingClientRect().right + 0.5;
+      return [...t.children].some((x) => x.getClientRects().length && (x.getBoundingClientRect().right > edge
+        || [...x.querySelectorAll(":scope > span")].some((w) => w.scrollWidth > w.clientWidth + 0.5)));
+    };
+    for (const c of FIT_TAGS) {
+      if (!cut()) return;
+      t.classList.add(c);
+    }
+    // Held to half the footer, the folder takes back the room the line beside it left free.
+    if (!name?.getClientRects().length) return;
+    const shown = [...t.children].filter((x) => x.getClientRects().length), cs = getComputedStyle(t);
+    const others = shown.reduce((a, x) => a + (x === name ? 0 : x.getBoundingClientRect().width), 0);
+    const room = Math.floor(t.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - others - (parseFloat(cs.columnGap) || 0) * (shown.length - 1));
+    if (room > name.getBoundingClientRect().width + 0.5) name.style.maxWidth = `${room}px`;
+  }
+  // A question's foot with the pencil and the mic at its end keeps them at the card's edge: once
+  // the second answer has no room for even its first letter, it goes (it's still in the
+  // session); if they're still pushed past the edge, the first answer (or a failed send's Open)
+  // is cut. Measured from the start, again whenever the card changes size or its foot changes,
+  // before it's drawn.
+  let letterCtx = null;
+  const letterFits = (w) => {
+    letterCtx ??= document.createElement("canvas").getContext("2d");
+    if (!letterCtx) return true;
+    const cs = getComputedStyle(w);
+    letterCtx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    return w.clientWidth + 0.5 >= letterCtx.measureText([...w.textContent.trim()][0] ?? "").width;
+  };
+  function fitAns(el) {
+    const a = el.querySelector(":scope > :is(.ans:not(.permit), .sentline)");
+    if (!a) return;
+    a.classList.remove("f-sec", "f-pri");
+    const mic = a.querySelector(":scope > .say-b");
+    if (!mic || !a.getClientRects().length) return;
+    const w = a.querySelector(":scope > .sec > span:not(.oi)");
+    if (w?.getClientRects().length && w.scrollWidth > w.clientWidth + 0.5 && !letterFits(w)) a.classList.add("f-sec");
+    if (mic.getBoundingClientRect().right > a.getBoundingClientRect().right + 0.5) a.classList.add("f-pri");
+  }
+  const fitCard = (el) => { fitMeta(el); fitTags(el); fitAns(el); };
+  const metaFit = typeof ResizeObserver === "function" ? new ResizeObserver((es) => es.forEach((e) => fitCard(e.target))) : null;
+
+  // A card or row whose words turn from light to dark or back (into amber or out of it) gets
+  // the design system's .ink-flip in the same change, and its tint turns at once: its words turn
+  // at once, and over the tint's fade they sat on the old color, unreadable for a moment.
+  const amberCard = (c) => /(^|\s)(waiting|asks|needs)(\s|$)/.test(c) && !/(^|\s)stale(\s|$)/.test(c);
+  const amberRow = (c) => /(^|\s)live(\s|$)/.test(c) && /(^|\s)s-(waiting|asks)(\s|$)/.test(c);
+  const inkFlip = (was, cls, amber) => (was && amber(was) !== amber(cls) ? `${cls} ink-flip` : cls);
 
   function cardKey(s) {
     const lasting = lastingOf(s);
-    return JSON.stringify(s) + "\n" + [agoOf(s, lasting), lasting, needsYou(s), isStale(s), s.kind !== "task" && isPinned(s.sid), workedHtml(s), dayStart(0), Math.floor(now() / 36e5),
+    return JSON.stringify(s) + "\n" + [agoOf(s, lasting), lasting, needsYou(s), isStale(s), s.kind !== "task" && isPinned(s.sid), workedHtml(s), dayStart(0), Math.floor(now() / 36e5), pmHidden,
       s.agentCount || s.workflows?.length ? span(agentsSince(s)) : "",
       onlyCommands(s) ? s.commands.map((c) => (c.startedAt ? span2(c.startedAt) : "")).join() : "", isCloud(s) ? asOfWords(s.cloud) : ""].join("|");
   }
@@ -2076,6 +2321,7 @@
       el.type = "button";
       el.dataset.sid = s.sid;
       el.dataset.layoutId = `s-${s.sid}`; // the same as its row, so one can turn into the other
+      el.dataset.layoutLeaf = ""; // moved as one box
       if (seen.size && !weekLayout) el.classList.add("new"); // not on the first draw; the layout fades it in otherwise
       el.addEventListener("animationend", (e) => { if (e.animationName === "enter") el.classList.remove("new"); });
       cards.set(s.sid, el);
@@ -2084,7 +2330,8 @@
     // "new" and "found" are short-lived marks that a live update must not wipe; "lifted" is syncMic's.
     const keep = ["new", "found", "rel-lit", "rel-self", "lifted"].filter((c) => el.classList.contains(c)).map((c) => ` ${c}`).join("");
     const cls = `card ${sentOf(s) ? "working sent" : s.status}${s.background ? " background" : ""}${isStale(s) ? " stale" : ""}${isFresh(s) ? " fresh" : ""}${keep}`;
-    if (el.className !== cls) el.className = cls;
+    const want = inkFlip(el.className, cls, amberCard);
+    if (el.className !== want) el.className = want;
     if (el._key === key) return el;
     el._key = key;
     const lasting = lastingOf(s);
@@ -2099,7 +2346,7 @@
     const inner = `
       <div class="top">
         ${tag(`${cardIcon(s)}<span>${label(s)}</span>${isCloud(s) ? CLOUD_MARK : ""}`, `s-${sentOf(s) ? "working" : s.status}`)}${workedHtml(s)}
-        <span class="time"${timeTip}>${workedHtml(s, " in-time")}${metaHtml(meta)}${isCloud(s) ? `<span class="cloud-at" aria-hidden="true">${ICON.cloud}</span>` : ""}<span class="ago">${s.task ? ICON.calendarClock : lasting ? "" : ICON.clock}${agoText}</span>${s.kind === "task" || isCloud(s) ? `<span class="pin-b gap" aria-hidden="true"></span>` : pinHtml(s.sid)}</span>
+        <span class="time"${timeTip}>${workedHtml(s, " in-time")}${metaHtml(meta)}${isCloud(s) ? `<span class="cloud-at" aria-hidden="true">${ICON.cloud}</span>` : ""}<span class="ago">${s.task ? ICON.calendarClock : lasting ? "" : ICON.clock}${agoText.replace(/^updated (.*)$/, '<span><span class="upd">updated </span>$1</span>')}</span>${s.kind === "task" || isCloud(s) ? `<span class="pin-b gap" aria-hidden="true"></span>` : pinHtml(s.sid)}</span>
       </div>
       <div class="title">${esc(s.title)}</div>
       <div class="detail">${detail(s)}</div>
@@ -2117,7 +2364,7 @@
       el._inner = inner;
       if (had) el.querySelector(had)?.focus({ preventScroll: true });
       syncIcons(el);
-      if (el.isConnected) fitMeta(el);
+      if (el.isConnected) fitCard(el);
       // VoiceOver reads the whole card as one sentence: title, state, what it's doing.
       el.setAttribute("aria-label", [s.title, label(s), isCloud(s) ? "Cloud session" : "", s.kind !== "task" && isPinned(s.sid) ? "Pinned" : "", activeOnly && workedNow(s) ? workedWords(workedNow(s)) : "", s.kind === "task" ? "Scheduled task" : s.task ? "Scheduled run" : "", plain(detail(s)), s.kind === "task" ? blockedHint(s.blocked) : "", s.project ? `in ${s.project}` : "", ...cloudWords(s), lasting ? spanWords(s) : agoText, ...metaWords(meta), ...schedWords(s), ...relWords(s), ...(permitOf(s) ? permitWords(s) : answerWords(s))].filter(Boolean).map((x) => x.replace(/\.$/, "")).join(". "));
     }
@@ -2163,7 +2410,7 @@
     const aria = [s.title, label(s), isCloud(s) ? "Cloud session" : "", isPinned(s.sid) ? "Pinned" : "", activeOnly && workedNow(s) ? workedWords(workedNow(s)) : "", s.task ? "Scheduled run" : "", snip, s.project ? `in ${s.project}` : "", ...cloudWords(s).slice(0, 2), time, ...schedWords(s), ...relWords(s)].filter(Boolean).join(". ");
     const cloud = isCloud(s) ? `<span class="hcloud" aria-hidden="true">${ICON.cloud}</span>` : "";
     const folder = isCloud(s) ? s.cloud?.repo : s.project;
-    return `<button type="button" class="hrow s-${st}${isStale(s) ? " stale" : ""}" data-sid="${esc(s.sid)}" data-layout-id="s-${esc(s.sid)}" title="${esc(isCloud(s) ? cloudTip(s) : "Open in the Claude app")}" aria-label="${esc(aria)}">
+    return `<button type="button" class="hrow s-${st}${isStale(s) ? " stale" : ""}" data-sid="${esc(s.sid)}" data-layout-id="s-${esc(s.sid)}" data-layout-leaf title="${esc(isCloud(s) ? cloudTip(s) : "Open in the Claude app")}" aria-label="${esc(aria)}">
       <span class="hicon" title="${esc(label(s))}">${still(statusIcon(s))}</span>
       <span class="htitle"><span class="t">${esc(s.title)}</span>${sched}${schedIcons(s)}${relIcon(s)}</span>
       ${folder ? tag(`${ICON.folder}<span>${esc(folder)}</span>`, "name", folder) : "<span></span>"}
@@ -2285,11 +2532,16 @@
     const shape = JSON.stringify(SECTIONS.map((g) => [g.id, buckets.get(g.id).map((s) => s.sid)]));
     // Newest first in the day sections; the server's order (urgency) in Active.
     if (!held && !activeOnly) for (const id of ["today", "yesterday", "earlier"]) buckets.get(id).sort((a, b) => pinRank(a) - pinRank(b) || b.last - a.last);
-    weekOrder = new Map();
-    for (const [id, arr] of buckets) arr.forEach((s, i) => weekOrder.set(s.sid, [id, i]));
     // Held, what counts is what's on screen: as long as nothing new comes or goes, nothing moved.
     const shown = JSON.stringify(SECTIONS.map((g) => [g.id, buckets.get(g.id).map((s) => s.sid)]));
     const moved = held ? shown !== weekShown : shape !== weekShape;
+    // The cards are still gliding: this change waits until they're most of the way there.
+    if (moved && glideOn && hadShell && !still && !catchingUp) {
+      const left = glideAt + GLIDE_ON * glideMs - performance.now();
+      if (left > 0) return glideLater(left);
+    }
+    weekOrder = new Map();
+    for (const [id, arr] of buckets) arr.forEach((s, i) => weekOrder.set(s.sid, [id, i]));
     weekShape = shape;
     weekShown = shown;
     // Back from hidden, things are simply where they are now.
@@ -2335,7 +2587,7 @@
     const keep = new Set();
     // Active stays even when it's empty, and then says so: a calm line instead of a gap.
     let sec = groups.get("active");
-    if (!sec) $main.appendChild(sec = section(SECTIONS[0], `<div class="wstrip" hidden role="meter" aria-valuemin="0" aria-valuemax="100"></div><div class="abody"><div class="grid"></div><aside class="meter" hidden role="meter" aria-valuemin="0" aria-valuemax="100"></aside></div>`));
+    if (!sec) $main.appendChild(sec = section(SECTIONS[0], `<div class="wstrip" hidden data-layout-leaf role="meter" aria-valuemin="0" aria-valuemax="100"></div><div class="abody"><div class="grid"></div><aside class="meter" hidden data-layout-leaf role="meter" aria-valuemin="0" aria-valuemax="100"></aside></div>`));
     // With the Pinned filter on, an empty Active says why in a quiet line of its own; so does Most active.
     const pinWords = activeOnly ? (!list.length ? "Nothing counted yet. Sessions show here once Claude has worked in them." : "None of the most active sessions are active.") : !pinnedOnly ? "" : !pinCount() ? "No pinned sessions. Pin one from its card."
       : !list.length ? "No pinned sessions in the last 7 days." : "No pinned sessions are active.";
@@ -2385,7 +2637,38 @@
     // anime.js measures before and after, then animates what changed: a card that moves
     // glides, one that leaves fades out instead of vanishing, a section opens and closes,
     // and a card that becomes a row (or a row a card) turns into it.
-    if (glide) { snapMetas(480); return void weekLayout.update(mutate); } // it fades colors as it moves things
+    if (glide) {
+      snapMetas(480); // once the cards stand still
+      // The view stays where it is on every frame of the glide and once it ends (holdView); a
+      // timer lets go in case the end never comes.
+      const hold = holdView();
+      if (hold) hold.timer = setTimeout(() => letView(hold), 1000);
+      glideOn = true;
+      glideAt = performance.now();
+      clearTimeout(glideOff);
+      glideOff = setTimeout(glideDone, 1000); // in case the end never comes
+      // A card that changes rows clear across the grid would streak from one side of the window to
+      // the other: it fades out as it sets off and back in as it lands, gliding all the same.
+      const before = new Map([...cards].filter(([, el]) => el.isConnected).map(([sid, el]) => [sid, el.getBoundingClientRect()]));
+      const across = [];
+      // The top edge by hand on every frame (scrollEdge). At the end the view timelines take it back;
+      // the hand-drawn edge stays one more frame under them, so a timeline not yet worked out
+      // doesn't show the top row whole for a frame.
+      weekLayout.update(() => {
+        mutate();
+        const wide = $week.querySelector(".grid")?.getBoundingClientRect().width || 0;
+        for (const [sid, el] of cards) {
+          const a = before.get(sid);
+          if (!a || !el.isConnected) continue;
+          const b = el.getBoundingClientRect();
+          if (wide && Math.abs(b.left - a.left) > wide / 2 && Math.abs(b.top - a.top) > 4) across.push(el);
+        }
+      }, { onRender: () => { keepView(hold); scrollEdge(); }, onComplete: () => { letView(hold); glideDone(); requestAnimationFrame(scrollEdge); } });
+      for (const el of across) el.animate([{ opacity: 1 }, { opacity: 0, offset: 0.3 }, { opacity: 0, offset: 0.7 }, { opacity: 1 }], { duration: glideMs });
+      keepView(hold);
+      scrollEdge();
+      return;
+    }
     mutate();
     snapMetas();
 
@@ -2415,14 +2698,27 @@
     const pins = pinnedOnly; // the Pinned filter asks the server for the pinned ones only
     const most = activeOnly; // and Most active for its sessions, most first
     const req = ++hist.req; // a refresh and a "Show more" can cross; only the newest counts
-    // A refresh keeps as many rows as were already shown.
-    const limit = reset ? Math.max(60, hist.items.length) : 60;
-    const offset = reset ? 0 : hist.items.length;
+    // A refresh keeps as many rows as were already shown, asked in pages of 200 (the server's
+    // most at once): past 200 rows, a refresh cut the list back to 200.
+    const want = reset ? Math.max(60, hist.items.length) : 60;
+    let offset = reset ? 0 : hist.items.length;
     try {
-      const r = await fetch(`/api/history?limit=${limit}&offset=${offset}&q=${encodeURIComponent(q)}${pins ? "&pinned=1" : ""}${most ? "&active=1" : ""}`).then((x) => x.json());
-      if (q !== query || pins !== pinnedOnly || most !== activeOnly || req !== hist.req) return; // a newer request is on its way
-      hist.items = reset ? r.sessions : hist.items.concat(r.sessions);
-      hist.total = r.total;
+      const got = [];
+      let total = 0;
+      for (;;) {
+        const limit = Math.min(200, want - got.length);
+        const r = await fetch(`/api/history?limit=${limit}&offset=${offset}&q=${encodeURIComponent(q)}${pins ? "&pinned=1" : ""}${most ? "&active=1" : ""}`).then((x) => x.json());
+        if (q !== query || pins !== pinnedOnly || most !== activeOnly || req !== hist.req) return; // a newer request is on its way
+        got.push(...r.sessions);
+        total = r.total;
+        offset += r.sessions.length;
+        if (got.length >= want || r.sessions.length < limit || offset >= total) break;
+      }
+      // A session that moved up between two pages comes back in the next one: once is enough.
+      const have = new Set(reset ? [] : hist.items.map((x) => x.sid));
+      const fresh = got.filter((x) => !have.has(x.sid) && have.add(x.sid));
+      hist.items = reset ? fresh : hist.items.concat(fresh);
+      hist.total = total;
       hist.ready = true;
       renderHistory();
     } catch {
@@ -2533,7 +2829,8 @@
       const old = $history.querySelectorAll(PARTS);
       next.content.querySelectorAll(PARTS).forEach((n, i) => {
         const o = old[i];
-        if (o.className !== n.className) o.className = n.className;
+        const want = inkFlip(o.className, n.className, amberRow);
+        if (o.className !== want) o.className = want;
         if (o._html !== n.innerHTML) { o.innerHTML = n.innerHTML; o._html = n.innerHTML; }
       });
     } else {
@@ -2654,13 +2951,14 @@
       taskCards.set(t.id, el);
     }
     const look = taskLook(t);
-    const cls = `card task ${look.cls}${look.fresh ? " fresh" : ""}${el.classList.contains("found") ? " found" : ""}`;
+    const cls = inkFlip(el.className, `card task ${look.cls}${look.fresh ? " fresh" : ""}${el.classList.contains("found") ? " found" : ""}`, amberCard);
     if (el.className !== cls) el.className = cls;
     // A click opens the last run (the one holding it up, if it's blocked); a task that
     // never ran has nothing to open.
     const opens = t.blocked?.run?.sid ?? t.lastRun?.sid;
     if (opens) el.dataset.sid = opens; else delete el.dataset.sid;
     const nextText = t.enabled && t.next ? nextLabel(t.next) : "";
+    const model = modelName(t.model); // the model the app starts its runs on, when it says one
     const inner = `
       <div class="top">
         ${look.tag}
@@ -2668,12 +2966,12 @@
       </div>
       <div class="title">${esc(t.name)}</div>
       <div class="detail">${taskDetail(t)}</div>
-      <div class="tags">${t.project ? tag(`${ICON.folder}<span>${esc(t.project)}</span>`, "name", t.project) : ""}${runDots(t)}</div>`;
+      <div class="tags">${t.project ? tag(`${ICON.folder}<span>${esc(t.project)}</span>`, "name", t.project) : ""}${model ? tag(`<span>${esc(model)}</span>`, "mdl", `Its runs start on ${model}`) : ""}${runDots(t)}</div>`;
     if (el._inner !== inner) {
       el.innerHTML = inner;
       el._inner = inner;
       syncIcons(el);
-      el.setAttribute("aria-label", [t.name, look.label, plain(taskDetail(t)), nextText ? `Next run ${when(t.next)}` : "", runSummary(t)].filter(Boolean).join(". "));
+      el.setAttribute("aria-label", [t.name, look.label, plain(taskDetail(t)), nextText ? `Next run ${when(t.next)}` : "", model ? `Runs on ${model}` : "", runSummary(t)].filter(Boolean).join(". "));
     }
     const tip = t.blocked?.run ? (t.blocked.queued ? "Open the run it's waiting for in the Claude app" : "Open the run that's holding it up in the Claude app") : t.lastRun ? "Open the last run in the Claude app" : "No runs yet";
     if (el.title !== tip) el.title = tip;
@@ -2746,6 +3044,7 @@
     document.querySelectorAll(".seg [data-view]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === v)));
     scrollCause("view");
     $content.scrollTop = 0;
+    if (v === "week") pinMeter(); // Active may have moved while another view showed (a banner above it)
     if (v === "history") { renderHistory(); loadHistory(true); }
     if (v === "scheduled") renderScheduled();
     if (v === "insights") window.CsmInsights?.open(); else window.CsmInsights?.close(); // before insights.js loads, it opens itself
@@ -2869,22 +3168,23 @@
   // card it left from; and while it's out, nothing does at all.
   let pointerIn = !embed;
   let appInside = true;
-  // On a card or a row of Last 7 Days, the list holds still (holdStart); off them, it lets go.
-  const pointAt = (el) => { if (el?.closest("#week")) holdStart(); else holdEnd(); };
+  // On a card or a row of Last 7 Days, or the drawer under a card, the list holds still
+  // (holdStart); off them, it lets go.
+  const pointAt = (el) => { onDict = el?.id === "dict"; if (el?.closest("#week, #dict")) holdStart(); else holdEnd(); };
   $content.addEventListener("pointerover", (e) => {
     if (!pointerIn) return;
     const el = e.target.closest?.(".card, .hrow");
     lightRelatives(el);
-    pointAt(el);
+    pointAt(el ?? e.target.closest?.("#dict"));
   });
   $content.addEventListener("pointermove", (e) => {
     if (pointerIn || !appInside || !(e.movementX || e.movementY)) return;
     pointerIn = true;
     const el = e.target.closest?.(".card, .hrow");
     lightRelatives(el);
-    pointAt(el);
+    pointAt(el ?? e.target.closest?.("#dict"));
   });
-  $content.addEventListener("pointerleave", () => { if (embed) pointerIn = false; lightRelatives(null, true); holdEnd(); });
+  $content.addEventListener("pointerleave", () => { if (embed) pointerIn = false; onDict = false; lightRelatives(null, true); holdEnd(); });
   // WebKit doesn't always say the pointer left when it leaves the window or the app goes to
   // the back, so the spotlight also goes then.
   const endFamily = () => lightRelatives(null, true);
@@ -3047,6 +3347,9 @@
   const U = window.CsmUsage;
   const { HOUR, WEEK, hourOf } = U;
   const resetWords = (t, full) => U.resetWords(t, full, now());
+  // An amount of credits with its sign: whole amounts without cents ("$40"), the rest with ("$12.40").
+  const money = (n, cur) => `${cur}${Number.isInteger(n) ? n : n.toFixed(2)}`;
+  const creditsOf = (c) => `${money(c.spent, c.cur)} of ${money(c.limit, c.cur)}`;
   const pace = (w) => U.pace(w, now());
   const forecast = (w, p = pace(w)) => U.forecast(w, p, now());
   const outWords = (t) => U.outWords(t, now());
@@ -3078,6 +3381,7 @@
   // it gets there first (fainter in the first day). Today has its band, its letter in white
   // and a dot at now.
   function weekChart(w, p, W = 216) {
+    if (w.refills?.length) return resetChart(w, p, W);
     const H = 66, start = w.resets - WEEK, t = now();
     const X = (at) => Math.max(0, Math.min(W, ((at - start) / WEEK) * W));
     const Y = (pct) => H - (Math.min(100, Math.max(0, pct)) / 100) * H;
@@ -3118,6 +3422,89 @@
       ${letters}</svg>`;
   }
 
+  // A week with limit resets, on one scale from 0 to its ceiling (100 more than its total's
+  // hundreds): a line and a label for each 100, dashed only at the ceiling, as a plain week's
+  // limit is, so the one dashed line leaving the dot is the pace's. Each allowance that ended
+  // keeps its curve, fainter, without its even line (it ran under the curve as a second line
+  // and stopped in mid-air), and a dotted step where it was reset before 100 (what was left is
+  // gone); a tick on the baseline marks each reset. The allowance in use is drawn as a plain
+  // week is: its blue line from the reset at its floor to the week's reset at its top, the part
+  // ahead of it tinted, and the dashed line at its pace. The days before today are half as wide
+  // as today and the days ahead, so the allowance in use, which started part-way through the
+  // week, has room; its blue line bends where the days change width, so it stays even in time,
+  // and the dashed line from now runs where every day is as wide. The labels go over the marks,
+  // and a mark that runs through one (an ended curve, the line down from now, the forecast's
+  // line, after a reset early in the week) is cut around its letters so they stay readable;
+  // the day's band and the dots aren't.
+  function resetChart(w, p, W) {
+    const H = 66, start = w.resets - WEEK, t = now(), end = w.resets;
+    const al = U.allowance(w), top = al.top;
+    const today = Math.min(6, Math.floor((t - start) / DAY)), cut = start + today * DAY;
+    const u = W / (today + 2 * (7 - today)); // a day gone by; today and each day ahead are 2u
+    const X = (at) => { const f = Math.max(0, Math.min(7, (at - start) / DAY)); return Math.min(W, (f <= today ? f : 2 * f - today) * u); };
+    const Y = (v) => H - (Math.min(top, Math.max(0, v)) / top) * H;
+    const bounds = [start, ...w.refills.map((r) => r.at)];
+    const color = { fast: "var(--color-text-orange)", hot: "var(--color-text-orange)", limit: "var(--color-text-red)" }[p.key] || "var(--color-text-secondary)";
+    const labs = Array.from({ length: top / 100 }, (_, i) => [`${100 * (i + 1)}%`, (Y(100 * (i + 1)) + 10).toFixed(1)]);
+    const lab = (style = "") => labs.map(([l, y]) => `<text x="2" y="${y}" class="lim"${style}>${l}</text>`).join("");
+    // The mask's box is set in the chart's units: by default it's a share of each mark's own box,
+    // which a straight line doesn't have.
+    let svg = `<mask id="uc-lab" maskUnits="userSpaceOnUse" x="-8" y="-12" width="${W + 16}" height="${H + 44}"><rect x="-8" y="-12" width="${W + 16}" height="${H + 44}" fill="#fff"/>${lab(' style="fill:#000;stroke:#000;stroke-width:3px;stroke-linejoin:round"')}</mask>`;
+    svg += `<rect x="${X(cut).toFixed(1)}" y="-6" width="${(2 * u).toFixed(1)}" height="${H + 26}" rx="5" fill="#FFFFFF0E" class="today"/>`;
+    for (let k = 1; k <= top / 100; k++) {
+      const y = Y(100 * k);
+      svg += k === top / 100
+        ? `<line x1="0" y1="${y.toFixed(1)}" x2="${W}" y2="${y.toFixed(1)}" stroke="#FFFFFF1C" stroke-dasharray="2 3"/>`
+        : `<line x1="0" y1="${y.toFixed(1)}" x2="${W}" y2="${y.toFixed(1)}" stroke="#FFFFFF12"/>`;
+    }
+    svg += `<line x1="0" y1="${H + 0.5}" x2="${W}" y2="${H + 0.5}" stroke="#FFFFFF24"/><g mask="url(#uc-lab)" class="marks">`;
+    for (let k = 0; k <= al.n; k++) {
+      const from = bounds[k], cur = k === al.n, until = cur ? t : w.refills[k].at, floor = 100 * k;
+      const last = cur ? w.pct : w.refills[k].before;
+      // From 0 at the allowance's start to its end, one reading every 6 hours or so; as in a plain
+      // week, a reading from the last hour is now itself.
+      const raw = [[from, 0], ...(w.samples || []).filter(([at]) => at > from && at < until - (cur ? HOUR : 0)), [until, last]];
+      const keep = [raw[0]];
+      for (const r of raw.slice(1, -1)) if (r[0] - keep.at(-1)[0] >= 6 * HOUR) keep.push(r);
+      keep.push(raw.at(-1));
+      const pts = keep.map(([at, v]) => [X(at), Y(floor + v)]);
+      const line = smoothPath(pts);
+      const [lx] = pts.at(-1), [fx] = pts[0];
+      const area = `${line} L${lx.toFixed(1)},${H} L${fx.toFixed(1)},${H} Z`;
+      svg += `<g${cur ? "" : ` opacity="0.45"`}><path d="${area}" fill="#FFFFFF0B"/>`;
+      if (cur) {
+        const knots = [from, ...(from < cut && cut < end ? [cut] : []), end];
+        const even = knots.map((at) => `${X(at).toFixed(1)},${Y(floor + ((at - from) / (end - from)) * 100).toFixed(1)}`).join(" ");
+        svg += `<clipPath id="uc-ahead"><polygon points="${even} ${W},-8 ${X(from).toFixed(1)},-8"/></clipPath><path d="${area}" fill="${color}" fill-opacity="0.32" clip-path="url(#uc-ahead)"/>`;
+        svg += `<polyline points="${even}" fill="none" stroke="var(--color-text-accent)" stroke-width="1.5" stroke-linejoin="round"/>`;
+      }
+      svg += `<path d="${line}" fill="none" stroke="#E6E8EB" stroke-width="1.75" stroke-linecap="round"/></g>`;
+      if (!cur) {
+        const x = X(until).toFixed(1);
+        if (last < 100) svg += `<line x1="${x}" y1="${Y(floor + last).toFixed(1)}" x2="${x}" y2="${Y(floor + 100).toFixed(1)}" stroke="#E6E8EB" stroke-opacity="0.5" stroke-width="1.25" stroke-dasharray="1.5 2" class="step"/>`;
+        svg += `<line x1="${x}" y1="${H - 3}" x2="${x}" y2="${H + 3}" stroke="#FFFFFF66" stroke-width="1" class="tick"/>`;
+      }
+    }
+    const pr = U.projection(w, p, t), base = 100 * al.n;
+    const nx = X(t), ny = Y(base + w.pct);
+    // The forecast's line and dot fade as one piece, so the line's end doesn't show through the
+    // dot; only the lines are cut around the labels.
+    let ahead = "";
+    if (pr) {
+      const px = X(pr.at), py = Y(base + pr.pct);
+      ahead = `<g opacity="${pr.early ? 0.55 : 1}"><g mask="url(#uc-lab)"><line x1="${nx.toFixed(1)}" y1="${ny.toFixed(1)}" x2="${px.toFixed(1)}" y2="${py.toFixed(1)}" stroke="${color}" stroke-width="1.75" stroke-dasharray="3 3" stroke-linecap="round"/>`;
+      if (pr.pct >= 100) ahead += `<line x1="${px.toFixed(1)}" y1="${(py + 5).toFixed(1)}" x2="${px.toFixed(1)}" y2="${H}" stroke="${color}" stroke-opacity="0.7" stroke-width="1" stroke-dasharray="2 2"/>`;
+      ahead += `</g><circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3.5" fill="${color}"/></g>`;
+    }
+    svg += `<line x1="${nx.toFixed(1)}" y1="${(ny + 5).toFixed(1)}" x2="${nx.toFixed(1)}" y2="${H}" stroke="#F7F8F859" stroke-width="1"/></g>${lab()}${ahead}`;
+    svg += `<circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="4.5" fill="var(--color-text-primary)" stroke="var(--color-surface-raised)" stroke-width="2"/>`;
+    svg += Array.from({ length: 7 }, (_, d) => {
+      const l = new Date(start + d * DAY + 1).toLocaleDateString("en-US", { weekday: "narrow" });
+      return `<text x="${X(start + (d + 0.5) * DAY).toFixed(1)}" y="${H + 14}" text-anchor="middle"${d === today ? ' class="today"' : ""}>${l}</text>`;
+    }).join("");
+    return `<svg viewBox="0 -8 ${W} ${H + 30}" width="${W}" height="${H + 30}" aria-hidden="true">${svg}</svg>`;
+  }
+
   // The card over the week's usage, in place of a plain tooltip: when it runs out, if it
   // does; the week's curve; how far ahead or behind; and when it resets.
   function usageCard(u, chartW) {
@@ -3130,16 +3517,23 @@
         // Out until the reset: when it comes, and how long until then.
         const ms = w.resets - now(), h = Math.round(ms / HOUR);
         const until = ms < HOUR ? "within the hour" : h >= 48 ? `in ${Math.round(h / 24)} days` : `in ${h} ${h === 1 ? "hour" : "hours"}`;
-        html += `<div class="uc-out limit"><div class="l">Limit reached · resets</div><div class="t">${whenWords(w.resets, true)}</div><div class="l">${until}</div></div>`;
+        if (u.credits) html += `<div class="uc-out fresh"><div class="l">Using credits · spent</div><div class="t">${creditsOf(u.credits)}</div><div class="l">Credits reset ${u.credits.resets} · the week resets ${whenWords(w.resets, true)}, ${until}</div></div>`;
+        else html += `<div class="uc-out limit"><div class="l">Limit reached · resets</div><div class="t">${whenWords(w.resets, true)}</div><div class="l">${until}</div></div>`;
       } else if (fc) {
         const h = Math.max(1, Math.round((w.resets - hourOf(fc.at)) / HOUR));
         const before = h >= 48 ? `${Math.round(h / 24)} days` : `${h} ${h === 1 ? "hour" : "hours"}`;
         html += `<div class="uc-out${p.key === "limit" ? " limit" : ""}"><div class="l">Runs out around</div><div class="t">${whenWords(fc.at)}</div><div class="l">${before} before the reset</div></div>`;
+      } else if (w.refills?.length && now() - U.allowance(w).start < 3 * HOUR) {
+        // Right after a limit reset, before its pace means anything: what it gave you.
+        const al = U.allowance(w);
+        html += `<div class="uc-out fresh"><div class="l">Limit reset ${U.atWords(al.start, now())}</div><div class="t">Up to ${al.top}% this week</div><div class="l">until ${whenWords(w.resets, true)}</div></div>`;
       }
       html += `<div class="uc-chart">${weekChart(w, p, chartW)}</div>`;
       // How much is left beyond the blue line, or how far past it; then
       // the pace a day against what a day can take until the reset.
       html += `<div class="uc-rows">${U.paceRows(w, p, now()).map(([k, v], i) => row(k, v, i ? "" : '<i class="uc-sw"></i>')).join("")}</div>`;
+      // The limit resets used this week, and when: two or more to the hour, so they keep one line.
+      if (w.refills?.length) html += `<div class="uc-rows uc-resets">${row(w.refills.length > 1 ? "Resets" : "Reset", w.refills.map((r) => U.atWords(r.at, now(), w.refills.length > 1)).join(", "))}</div>`;
     }
     // Plans that still have a 5-hour limit get it as its own group.
     if (u.five) html += `<div class="uc-rows">${row("Last 5 hours", `${Math.floor(u.five.pct)}%`, `<i class="uc-bar"><b style="width:${Math.min(100, u.five.pct)}%"></b></i>`)}</div>`;
@@ -3163,7 +3557,17 @@
     const beside = anchor.classList.contains("meter");
     // Beside the column it sits 4 px off it, inside the 8 px gap, so it covers the edge of the
     // cards under it instead of leaving a sliver of them showing.
-    const left = beside ? r.left - cw - 4 : r.left, top = beside ? r.top : r.bottom + 8;
+    const left = beside ? r.left - cw - 4 : r.left;
+    let top = beside ? r.top : r.bottom + 8;
+    // The column stays put while the cards scroll by, so with the list moved a little the card
+    // under it would show a thin strip above it, read as a line: it starts at that card's top
+    // instead (or where the list starts, if the card runs above it).
+    if (beside) {
+      const from = (c) => Math.max(c.top, $content.getBoundingClientRect().top);
+      const under = [...$week.querySelectorAll(".abody .card")].map((c) => c.getBoundingClientRect())
+        .find((c) => c.width && c.left < left + cw && c.right > left && c.top < top && c.bottom > top);
+      if (under && top - from(under) < 24) top = from(under);
+    }
     $ucard.style.left = `${Math.max(8, Math.min(left, innerWidth - cw - 8))}px`;
     $ucard.style.top = `${Math.max(8, Math.min(top, innerHeight - ch - 8))}px`;
     $ucard.classList.toggle("below", !beside);
@@ -3232,7 +3636,7 @@
       if (segs.length !== 7) continue;
       const dr = $d.getBoundingClientRect();
       const box = segs.map((seg) => { const r = seg.getBoundingClientRect(); return tall ? { at: dr.bottom - r.bottom, len: r.height } : { at: r.left - dr.left, len: r.width }; });
-      const parts = segs.map((seg) => ({ b: seg.querySelector("b") || seg.appendChild(document.createElement("b")), i: seg.querySelector("i") || seg.appendChild(document.createElement("i")) }));
+      const parts = segs.map((seg) => ({ u: seg.querySelector("u") || seg.insertBefore(document.createElement("u"), seg.firstChild), b: seg.querySelector("b") || seg.appendChild(document.createElement("b")), i: seg.querySelector("i") || seg.appendChild(document.createElement("i")) }));
       $d.querySelectorAll(".m-now, .ws-now").forEach((n) => n.remove());
       const r0 = segs[0].getBoundingClientRect();
       const line = document.createElement("span");
@@ -3253,13 +3657,17 @@
     const paint = (e) => {
       const t = job.to;
       const used = lerp(from.used, t.used, e), even = lerp(from.even, t.even, e);
+      const spent = lerp(from.spent ?? 0, t.spent ?? 0, e); // a week with limit resets drains its spent part too
       const base = from.oneColor ? used : Math.min(used, even); // the old week's colors until it lands
       const at = from.at != null && t.at != null ? lerp(from.at, t.at, e) : null;
       const pct = String(Math.round(lerp(from.pct, t.pct, e)));
       for (const v of views) {
-        v.parts.forEach(({ b, i }, d) => {
+        v.parts.forEach(({ u, b, i }, d) => {
           const len = v.box[d].len;
-          const fill = share(base, d) * len;
+          const gone = share(spent, d) * len;
+          const fill = share(base, d) * len - gone;
+          u.style[v.tall ? "height" : "width"] = `${snap(gone)}px`;
+          b.style[v.tall ? "bottom" : "left"] = `${snap(gone)}px`;
           const overFrom = share(even, d) * len;
           const over = from.oneColor ? 0 : Math.max(0, (used > even ? share(used, d) * len : 0) - overFrom);
           b.style[v.tall ? "height" : "width"] = `${snap(fill)}px`;
@@ -3323,20 +3731,40 @@
       renderUsage();
       return;
     }
-    const p = pace(w);
+    // The week is used up and credits are paying for the work (the server decides): the words say so.
+    const cr = state.usage.credits;
+    const p = cr && w.pct >= 100 ? { ...pace(w), say: "Using credits", credits: cr } : pace(w);
     const fc = forecast(w, p);
-    const pct = Math.floor(w.pct);
+    // After a limit reset the week reads on one scale: 100 for each reset so far plus the share
+    // of the allowance in use (the figure), out of 100 more than that (the ceiling).
+    const al = U.allowance(w), refilled = al.n > 0;
+    const pct = Math.floor(al.total);
     // The week's 7 days from the reset, bottom up, filled up to what you've used. Past the
     // blue line (an even week by now), the fill is the overshoot, in the pace's color. When
     // that color is the fill's own (on pace, plenty left, near the limit), it's one piece.
+    // With limit resets the days and the blue line at now stay, and each hundred fills the
+    // stretch of the week it covers: the ones that ended from the week's start to the last
+    // reset, spent, in a quieter gray, and the one in use from there toward the week's reset,
+    // by its share used. So the fill passes the line exactly when the allowance in use is ahead
+    // of an even pace, as in a plain week; the figure, not the fill, carries the percentage.
     const start = w.resets ? w.resets - WEEK : null;
-    const used = (Math.min(100, w.pct) / 100) * 7; // in days
-    const even = p.gone != null ? (p.gone / 100) * 7 : used;
+    const inDays = (t) => Math.max(0, Math.min(7, (t - start) / DAY));
+    let used, even, spent = 0;
+    if (refilled && start) {
+      const ends = [start, ...w.refills.map((r) => r.at), w.resets]; // each hundred's stretch
+      const k = Math.min(al.n, Math.floor(al.total / 100)), f = Math.min(1, (al.total - 100 * k) / 100);
+      used = inDays(ends[k] + f * (ends[k + 1] - ends[k]));
+      spent = inDays(ends[al.n]);
+      even = inDays(now());
+    } else {
+      used = (Math.min(al.top, al.total) / al.top) * 7; // in days
+      even = p.gone != null ? (p.gone / 100) * 7 : used;
+    }
     const oneColor = !["fast", "hot"].includes(p.key);
     const base = oneColor ? used : Math.min(used, even);
     // A new week (its reset moved on past the one drawn) drains from the old one as one level.
     // While that runs, a new reading of the same week only moves where it lands.
-    const geo = { used, even, at: start ? (now() - start) / DAY : null, pct, oneColor, resets: w.resets };
+    const geo = { used, even, spent, at: start ? (now() - start) / DAY : null, pct, oneColor, resets: w.resets };
     if ($m._roll) {
       if ($m._roll.to.resets === w.resets) { $m._roll.to = geo; $m._geo = geo; return; }
       $m._roll.stop(); // another week came in: it's drawn as it is
@@ -3357,28 +3785,33 @@
     const days = Array.from({ length: 7 }, (_, d) => {
       const today = start && now() >= start + d * DAY && now() < start + (d + 1) * DAY;
       const past = start && now() >= start + (d + 1) * DAY;
-      const fill = share(base, d);
+      const gone = share(spent, d); // the allowances that ended, under the one in use
+      const fill = share(base, d) - gone;
       const overFrom = share(even, d);
       const overTo = used > even ? share(used, d) : 0;
       const over = oneColor ? 0 : Math.max(0, overTo - overFrom);
       const seam = over > 0 && fill > 0 ? ` class="seam"` : ""; // the two parts meet in this day
-      const at = today ? ((now() - start - d * DAY) / DAY) * 100 : null;
+      const at = !today ? null : ((now() - start - d * DAY) / DAY) * 100;
       const delay = `--d:${lighting ? d * 90 : 0}ms`;
       const letter = start ? new Date(start + d * DAY + 1).toLocaleDateString("en-US", { weekday: "narrow" }) : "";
-      strip.push(`<span class="ws-day${today ? " today" : past ? " past" : ""}"><span class="ws-seg"><b${seam} style="width:${fill.toFixed(1)}%"></b>${over > 0 ? `<i${seam} style="left:${overFrom.toFixed(1)}%;width:${over.toFixed(1)}%"></i>` : ""}${at != null ? `<span class="ws-now" data-at="${Math.round(at)}" style="left:${Math.round(at)}%"></span>` : ""}</span><span class="ws-dl">${letter}</span></span>`);
-      return `<span class="m-row${today ? " today" : past ? " past" : ""}"><span class="m-dl">${letter}</span><span class="m-seg"><b${seam} style="height:${fill.toFixed(1)}%;${delay}"></b>${over > 0 ? `<i${seam} style="bottom:${overFrom.toFixed(1)}%;height:${over.toFixed(1)}%;${delay}"></i>` : ""}${at != null ? `<span class="m-now" data-at="${Math.round(at)}" style="bottom:${Math.round(at)}%"></span>` : ""}</span></span>`;
+      const sp = gone > 0 ? `<u style="width:${gone.toFixed(1)}%"></u>` : "", spv = gone > 0 ? `<u style="height:${gone.toFixed(1)}%;${delay}"></u>` : "";
+      const from = (side) => (gone > 0 ? `${side}:${gone.toFixed(1)}%;` : "");
+      strip.push(`<span class="ws-day${today ? " today" : past ? " past" : ""}"><span class="ws-seg">${sp}<b${seam} style="${from("left")}width:${fill.toFixed(1)}%"></b>${over > 0 ? `<i${seam} style="left:${overFrom.toFixed(1)}%;width:${over.toFixed(1)}%"></i>` : ""}${at != null ? `<span class="ws-now" data-at="${Math.round(at)}" style="left:${Math.round(at)}%"></span>` : ""}</span><span class="ws-dl">${letter}</span></span>`);
+      return `<span class="m-row${today ? " today" : past ? " past" : ""}"><span class="m-dl">${letter}</span><span class="m-seg">${spv}<b${seam} style="${from("bottom")}height:${fill.toFixed(1)}%;${delay}"></b>${over > 0 ? `<i${seam} style="bottom:${overFrom.toFixed(1)}%;height:${over.toFixed(1)}%;${delay}"></i>` : ""}${at != null ? `<span class="m-now" data-at="${Math.round(at)}" style="bottom:${Math.round(at)}%"></span>` : ""}</span></span>`;
     }).join("");
     const five = state.usage.five;
     const html = `<span class="m-lbl">This week</span>
       <span class="m-pct"><small class="ghost">%</small>${pct}<small>%</small></span>
       <span class="m-week" aria-hidden="true">${days}</span>
       ${p.say ? `<span class="m-say">${p.say}</span>` : ""}
+      ${p.credits ? `<span class="m-reset m-credit"><b>${money(p.credits.spent, p.credits.cur)}</b> of ${money(p.credits.limit, p.credits.cur)}</span>` : ""}
       ${fc ? `<span class="m-reset m-out">Out ${outWords(fc.at)}</span>` : w.resets ? `<span class="m-reset">Resets ${resetWords(w.resets)}</span>` : ""}
       ${five ? `<span class="m-five"><span>5 h</span><i><b style="width:${Math.min(100, five.pct)}%"></b></i><span class="v">${Math.floor(five.pct)}%</span></span>` : ""}`;
     $m.hidden = false;
-    $m.className = `meter ${p.key}${$m._intro ? " intro" : ""}`;
+    $m.className = `meter ${p.key}${p.credits ? " credits" : ""}${refilled ? " refilled" : ""}${$m._intro ? " intro" : ""}`;
     $m.setAttribute("aria-valuenow", String(pct));
-    $m.setAttribute("aria-label", `This week: ${pct}% used${p.say ? `, ${p.say.toLowerCase()}` : ""}`);
+    $m.setAttribute("aria-valuemax", String(al.top));
+    $m.setAttribute("aria-label", `This week: ${pct}% ${refilled ? `of ${al.top}% ` : ""}used${p.say ? `, ${p.say.toLowerCase()}` : ""}${p.credits ? `, ${creditsOf(p.credits)} spent` : ""}`);
     if ($m._html !== html) {
       $m.innerHTML = html;
       $m._html = html;
@@ -3387,10 +3820,11 @@
     // The compact view's strip: the figure, the seven days, how it's going.
     const $s = document.querySelector("#week .wstrip");
     if ($s) {
-      const shtml = `<span class="ws-fig"><span class="ws-n">${pct}</span><small>%</small></span><span class="ws-days" aria-hidden="true">${strip.join("")}</span><span class="ws-say">${p.say ? `<span class="ws-pace">${p.say}</span>` : ""}${fc ? `<span class="ws-out">Out ${outWords(fc.at)}</span>` : w.resets ? `<span>Resets ${resetWords(w.resets)}</span>` : ""}</span>`;
+      const shtml = `<span class="ws-fig"><span class="ws-n">${pct}</span><small>%</small></span><span class="ws-days" aria-hidden="true">${strip.join("")}</span><span class="ws-say">${p.say ? `<span class="ws-pace">${p.say}</span>` : ""}${p.credits ? `<span class="ws-credit">${creditsOf(p.credits)}</span>` : ""}${fc ? `<span class="ws-out">Out ${outWords(fc.at)}</span>` : w.resets ? `<span>Resets ${resetWords(w.resets)}</span>` : ""}</span>`;
       $s.hidden = false;
-      $s.className = `wstrip ${p.key}`;
+      $s.className = `wstrip ${p.key}${p.credits ? " credits" : ""}${refilled ? " refilled" : ""}`;
       $s.setAttribute("aria-valuenow", String(pct));
+      $s.setAttribute("aria-valuemax", String(al.top));
       $s.setAttribute("aria-label", $m.getAttribute("aria-label"));
       if ($s._html !== shtml) { $s.innerHTML = shtml; $s._html = shtml; }
       usageHover($s);
@@ -3451,24 +3885,28 @@
     if (!u || tileShown) { $usage.hidden = true; $usage._html = ""; return; }
     // The week leads; without it, the 5-hour window stands in.
     const [name, w] = u.week ? ["This week", u.week] : ["Last 5 hours", u.five];
-    const pct = Math.floor(w.pct);
-    const html = `<span class="u-lbl">${name}</span><span class="u-bar" role="meter" aria-label="${name}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i></i></span><span class="u-pct">${pct}%</span>${u.week && forecast(u.week) ? `<span class="u-reset">· runs out ${outWords(forecast(u.week).at)}</span>` : w.resets ? `<span class="u-reset">· resets ${resetWords(w.resets)}</span>` : ""}`;
+    // After a limit reset, the week's total out of its ceiling (see renderMeter).
+    const al = u.week ? U.allowance(w) : { total: w.pct, top: 100 };
+    const pct = Math.floor(al.total);
+    const html = `<span class="u-lbl">${name}</span><span class="u-bar" role="meter" aria-label="${name}" aria-valuemin="0" aria-valuemax="${al.top}" aria-valuenow="${pct}"><i></i></span><span class="u-pct">${pct}%</span>${u.week && forecast(u.week) ? `<span class="u-reset">· runs out ${outWords(forecast(u.week).at)}</span>` : w.resets ? `<span class="u-reset">· resets ${resetWords(w.resets)}</span>` : ""}`;
     $usage.hidden = false;
     $usage.classList.toggle("high", u.week ? ["hot", "limit"].includes(pace(u.week).key) : w.pct >= USAGE_HIGH);
     if ($usage._html !== html) {
       $usage.innerHTML = html;
       $usage._html = html;
-      requestAnimationFrame(() => { const bar = $usage.querySelector(".u-bar i"); if (bar) bar.style.width = `${Math.min(100, w.pct)}%`; });
+      requestAnimationFrame(() => { const bar = $usage.querySelector(".u-bar i"); if (bar) bar.style.width = `${Math.min(al.top, al.total) * (100 / al.top)}%`; });
       requestAnimationFrame(fitCounts);
     }
   }
   addEventListener("resize", () => requestAnimationFrame(renderUsage));
 
   // The usage tile sticks at the very place it starts, under Active's heading, so it doesn't
-  // move at all while the cards scroll by.
+  // move at all while the cards scroll by. Measured only while Last 7 Days shows: in another view
+  // the tile has no box, so the sum came to that view's scroll and pushed the tile down by it once
+  // Last 7 Days was back. setView measures it again on the way back.
   function pinMeter() {
     const m = document.querySelector(".abody > .meter");
-    if (!m || m.hidden) return;
+    if (!m || m.hidden || !m.getClientRects().length) return;
     const top = Math.round(m.parentElement.getBoundingClientRect().top - $content.getBoundingClientRect().top + $content.scrollTop);
     if (m.style.top !== `${top}px`) m.style.top = `${top}px`;
   }
@@ -3748,13 +4186,17 @@
     const offline = ready && link === "offline"
       ? `<div class="banner" role="status">${ICON.unplug}<span><b>Can't reach the monitor.</b> Showing what it last sent while it tries again.</span></div>`
       : "";
+    // The server can't use sessions.db this run: what's on screen is right, but History isn't kept.
+    const unsaved = ready && link !== "offline" && state.storage
+      ? `<div class="banner" role="status">${ICON.alert}<span><b>History isn't being saved.</b> ${esc(state.storage)} Your sessions still show here, and the monitor tries again every minute.</span></div>`
+      : "";
     const newer = update && update !== dismissed
       ? `<div class="banner update" role="status">${ICON.arrowDown}<span><b>Version ${esc(update)} is available.</b> Download it, quit this one, and put the new one in Applications in its place.</span>
           <button class="btn" type="button" data-update>Download</button>
           <button class="x" type="button" data-later aria-label="Later" title="Later">${ICON.close}</button></div>`
       : "";
-    const html = offline + newer;
-    if ($banner.innerHTML !== html) $banner.innerHTML = html;
+    const html = offline + unsaved + newer;
+    if ($banner.innerHTML !== html) { $banner.innerHTML = html; pinMeter(); } // it sits above Active, so the tile's place moves with it
   }
   $banner.addEventListener("click", (e) => {
     if (e.target.closest("[data-update]")) bridge()?.postMessage({ update: true });
@@ -3850,6 +4292,11 @@
       o.start(t + d); o.stop(t + d + 0.4);
     });
   }
+  // A browser lets sound play only after a click or a key on the page: with the sound on from last
+  // time, the first one wakes it, or the first alert would be silent. The app plays its own.
+  for (const ev of ["pointerdown", "keydown"]) {
+    addEventListener(ev, () => { if (soundOn && !bridge() && audio?.state !== "running") { try { audio = audio || new AudioContext(); audio.resume(); } catch {} } }, { capture: true, passive: true });
+  }
   paintSound();
   pinsShown(); // once on load, for the app's toolbar; again whenever the filter or the count changes
   activeShown(); // the same for Most active
@@ -3878,7 +4325,9 @@
     const changed = [];
     for (const s of [...next.sessions, ...blockedCards(next)]) {
       const key = alertKey(s);
-      if (!first && seen.get(s.sid) !== key && /^[wae]:/.test(key)) changed.push(s);
+      // Only what needs you, by the server's one rule: an answer sent again after one that didn't
+      // go changed the key back while the session waited on nothing, and the alert played.
+      if (!first && seen.get(s.sid) !== key && /^[wae]:/.test(key) && s.needsYou) changed.push(s);
     }
     state = next;
     live = new Map(next.sessions.map((s) => [s.sid, s]));
@@ -3930,14 +4379,47 @@
 
   // anime.js's layout module ships with the page (no network). Until it loads, or if it
   // can't, the cards still glide with the page's own FLIP.
+  // The cards move on their own, not under the pointer: the design system's travel time on its
+  // inertial curve, which gathers speed from rest and slows down to land, so a first frame that
+  // comes late doesn't leap ahead (out(4) put the cards a third of the way there in that frame).
+  // The module reads no CSS curves: the token's cubic-bezier becomes a function of time.
+  function bezierFn(x1, y1, x2, y2) {
+    const a = (p, q) => 1 - 3 * q + 3 * p, b = (p, q) => 3 * q - 6 * p, c = (p) => 3 * p;
+    const at = (t, p, q) => ((a(p, q) * t + b(p, q)) * t + c(p)) * t;
+    const slope = (t, p, q) => 3 * a(p, q) * t * t + 2 * b(p, q) * t + c(p);
+    const tFor = (x) => {
+      let t = x;
+      for (let i = 0; i < 8; i++) { const d = slope(t, x1, x2); if (Math.abs(d) < 1e-6) break; t -= (at(t, x1, x2) - x) / d; }
+      if (t >= 0 && t <= 1 && Math.abs(at(t, x1, x2) - x) < 1e-4) return t;
+      let lo = 0, hi = 1; // Newton's method lost its way: halve instead
+      for (let i = 0; i < 30; i++) { t = (lo + hi) / 2; if (at(t, x1, x2) < x) lo = t; else hi = t; }
+      return t;
+    };
+    return (x) => (x <= 0 ? 0 : x >= 1 ? 1 : at(tFor(x), y1, y2));
+  }
   import("./anime-layout.js").then(({ createLayout }) => {
+    const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    const curve = /cubic-bezier\(([^)]+)\)/.exec(token("--ease-inertial"));
+    const ease = curve ? bezierFn(...curve[1].split(",").map(Number)) : null;
+    // Each curve a function the layout reads once per element, so it returns the curve itself.
+    const easeOf = (name, or) => { const c = /cubic-bezier\(([^)]+)\)/.exec(token(name)); const f = c ? bezierFn(...c[1].split(",").map(Number)) : null; return f ? () => f : or; };
+    glideMs = parseFloat(token("--duration-travel")) || 400;
+    // What comes in fades in as an entry does (--duration-enter on --ease-enter), and what leaves
+    // goes out quickly (--duration-exit), not on the travel's slow start.
     weekLayout = createLayout($week, {
       children: [".group", ".card", ".hrow"],
-      duration: 420,
-      ease: "out(4)",
-      enterFrom: { opacity: 0, scale: 0.98 },
-      leaveTo: { opacity: 0, scale: 0.98 },
+      duration: glideMs,
+      ease: ease ? () => ease : "inOut(3)",
+      enterFrom: { opacity: 0, scale: 0.98, duration: parseFloat(token("--duration-enter")) || 320, ease: easeOf("--ease-enter", "out(3)") },
+      leaveTo: { opacity: 0, scale: 0.98, duration: parseFloat(token("--duration-exit")) || 160, ease: easeOf("--ease-standard", "out(2)") },
     });
+    // Colors change with the card's state at once, its text and its background together: the
+    // layout faded the background on the travel's slow start while the text inside had already
+    // turned, and a card turning amber showed dark text on blue for a fifth of a second.
+    for (const p of ["color", "backgroundColor", "border"]) { weekLayout.properties?.delete(p); weekLayout.recordedProperties?.delete(p); }
+    // The top edge's filter and clip are the page's to draw while it glides (scrollEdge), from
+    // where each card is on screen, not a blend of its before and after.
+    for (const p of ["filter", "clipPath"]) { weekLayout.properties?.delete(p); weekLayout.recordedProperties?.delete(p); }
   }).catch(() => {});
 </script>
 </body>

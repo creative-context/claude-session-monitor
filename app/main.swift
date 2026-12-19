@@ -93,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     var settingsTokens: NSButton?
     var statusUpdateItem: NSMenuItem!
     var needsMenuItems: [NSMenuItem] = [] // what needs you, at the top of the menu bar menu
-    var needsMenuKey = ""
+    var needsMenuKey = "\u{0}" // no list gives this, so the first paint always draws, "You're all caught up" too
     var availableUpdate: Release?
     var sizeMenus: [NSMenu] = []
     var languageMenus: [NSMenu] = [] // Dictation Language, in the Edit menu and the menu bar menu
@@ -277,8 +277,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
             for item in toolbar.items where item.isHidden != strip { item.isHidden = strip }
         } else if strip, !toolbar.items.isEmpty {
             while !toolbar.items.isEmpty { toolbar.removeItem(at: 0) }
-        } else if !strip, toolbar.items.isEmpty {
-            for (i, id) in toolbarDefaultItemIdentifiers(toolbar).enumerated() { toolbar.insertItem(withItemIdentifier: id, at: i) }
+        } else if !strip, toolbarStripped {
+            // Back from the strip: the toolbar as it was, with the connection only when it's off
+            // (setLive leaves it out while in the strip) and the words still in the search field.
+            let text = searchItem?.searchField.stringValue ?? ""
+            while !toolbar.items.isEmpty { toolbar.removeItem(at: 0) }
+            for id in toolbarDefaultItemIdentifiers(toolbar) where id != .live || liveState != true {
+                toolbar.insertItem(withItemIdentifier: id, at: toolbar.items.count)
+            }
+            searchItem?.searchField.stringValue = text
         }
         // The Pinned filter leaves with the toolbar: in the strip nothing would show it's on, and
         // it would hide a session that needs you there. It comes back on with the toolbar.
@@ -467,8 +474,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         if ok == true, let shown {
             toolbar.removeItem(at: shown)
         } else if ok != true, shown == nil {
-            let at = toolbar.items.firstIndex { $0.itemIdentifier == .sound } ?? toolbar.items.count
-            toolbar.insertItem(withItemIdentifier: .live, at: at)
+            if #available(macOS 15.0, *) {
+                let at = toolbar.items.firstIndex { $0.itemIdentifier == .sound } ?? toolbar.items.count
+                toolbar.insertItem(withItemIdentifier: .live, at: at)
+                toolbar.items.first { $0.itemIdentifier == .live }?.isHidden = toolbarStripped // in the strip, hidden like the rest
+            } else if !toolbarStripped { // in the strip the toolbar is empty; it comes back with the toolbar
+                let at = toolbar.items.firstIndex { $0.itemIdentifier == .sound } ?? toolbar.items.count
+                toolbar.insertItem(withItemIdentifier: .live, at: at)
+            }
         }
         paintLive()
         DispatchQueue.main.async { self.syncPageChrome() } // the view switch moved
@@ -704,6 +717,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         callPage("csm.setView", views[max(0, min(views.count - 1, sender.selectedSegment))])
     }
 
+    // After a load (⌘R, a server restart, the page's process ended), the page starts on Last 7
+    // Days with no search: it takes the toolbar's. A search shows in All Sessions, so with words in
+    // the field the switch goes there; otherwise the page goes to the switch's view.
+    func syncPageView() {
+        let text = searchItem?.searchField.stringValue ?? ""
+        if !text.isEmpty {
+            viewSwitch?.selectedSegment = 1
+            callPage("csm.search", text)
+        } else if let seg = viewSwitch?.selectedSegment, seg > 0 {
+            callPage("csm.setView", views[min(views.count - 1, seg)])
+        }
+    }
+
     @objc func searchChanged(_ sender: NSSearchField) {
         callPage("csm.search", sender.stringValue)
         if !sender.stringValue.isEmpty { viewSwitch?.selectedSegment = 1 } // results live in All Sessions
@@ -874,6 +900,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor in
             self.pageLoaded = true
+            self.syncPageView() // a reloaded page starts on Last 7 Days with no search
             self.keyTick() // this start's key, if the app's own server sent this page
             self.syncPageChrome()
             self.tellPageLanguage()
@@ -909,6 +936,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     }
 
     nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // macOS can end the page's process (when memory runs low, say): the window goes blank
+        // until the page loads again. Said in the log, so a blank moment can be told from a bug.
+        Self.log("the page's process ended; loading the page again")
         Task { @MainActor in self.loadWhenReady() }
     }
 

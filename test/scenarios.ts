@@ -256,9 +256,9 @@ const dueAt = (() => {
 const daily = `0 ${new Date(dueAt).getHours()} * * *`;
 const iso = (ms: number) => new Date(ms).toISOString();
 writeFileSync(join(appDir, "scheduled-tasks.json"), JSON.stringify({ scheduledTasks: [
-  { id: "t-digest", displayName: "Weekday digest", cronExpression: "30 9 * * 1-5", enabled: true, cwd: "/tmp/demo",
+  { id: "t-digest", displayName: "Weekday digest", cronExpression: "30 9 * * 1-5", enabled: true, cwd: "/tmp/demo", model: "claude-sonnet-5-5",
     createdAt: Date.now() - 30 * 24 * HOUR, lastScheduledFor: iso(prevRun(parseCron("30 9 * * 1-5")!, Date.now() - 11 * 60_000)!) },
-  { id: "t-paused", displayName: "Paused report", cronExpression: "0 9 * * *", enabled: false, createdAt: Date.now() - 30 * 24 * HOUR },
+  { id: "t-paused", displayName: "Paused report", cronExpression: "0 9 * * *", enabled: false, model: "not a model id", createdAt: Date.now() - 30 * 24 * HOUR },
   // Ran three hours ago, and not since: its last hourly run is missing.
   { id: "t-hourly", displayName: "Hourly check", cronExpression: "0 * * * *", enabled: true,
     createdAt: Date.now() - 2 * 24 * HOUR, lastScheduledFor: iso(Date.now() - 3 * HOUR) },
@@ -508,6 +508,45 @@ for (const [n, other, answered, close] of [
   ev(id(736), { ev: "Stop", t: at + 25_000, tp: transcript("t736.jsonl", [said("Saved the crate list.")]) });
   ev(id(736), { ev: "UserPromptSubmit", prompt: "Load the blue crates first", t: at + 60_000 });
   ev(id(736), { ev: "Stop", t: at + 70_000 });
+}
+
+// 740–745. A turn that sends you to a session it linked, which the Claude app is holding before
+// its first step: the app's note asks ("open that session and approve its plan"), and the card
+// names that session. Once the session starts (its first prompt), the request was done there.
+// 741: the app gives it a Claude Code ID only when it starts, while the server watches (below).
+// 743: its file has the ID from the start, with nothing from the session yet. 745: the ID and the
+// first prompt come while the server is down (the restart, below). 746: like 742, closed by the
+// app after its turn, while its note still asks; 747 starts while the server watches.
+const LOCAL741 = `local_${id(9741)}`, LOCAL745 = `local_${id(9745)}`;
+const heldFile = (local: string, title: string, cli?: string) => writeFileSync(join(appDir, `${local}.json`), JSON.stringify({
+  sessionId: local, ...(cli ? { cliSessionId: cli } : {}), title, originCwd: "/tmp/demo",
+  createdAt: Date.now() - 6 * 60_000, lastActivityAt: Date.now() - 6 * 60_000,
+}));
+{
+  const at = Date.now() - 5 * 60_000;
+  const sends = (n: number, title: string, close: string, note: string, closed = false) => {
+    const tp = transcript(`t${n}.jsonl`, [said(close)]);
+    ev(id(n), { ev: "UserPromptSubmit", prompt: "Set it up", tp, t: at });
+    ev(id(n), { ev: "Stop", tp, t: at + 1000 });
+    if (closed) ev(id(n), { ev: "SessionEnd", tp, t: at + 90_000 });
+    writeFileSync(join(appDir, `local_${id(n)}.json`), JSON.stringify({
+      sessionId: `local_${id(n)}`, cliSessionId: id(n), title, originCwd: "/tmp/demo", createdAt: at - 60_000, lastActivityAt: at + 1000,
+      lastTurnEdgeAt: at + 1000, lastAssistantUuid: "u-last",
+      postTurnSummary: { status_category: "blocked", needs_action: note, summarizes_uuid: "u-last" },
+    }));
+  };
+  heldFile(LOCAL741, "Garden beds, spring");
+  sends(740, "Allotment 740", `[Garden beds](#${LOCAL741}) is set up and paused before its first step. Open that session and approve its plan to begin.`,
+    "open that session and approve its plan");
+  heldFile(`local_${id(9743)}`, "Huerto 743", id(743));
+  sends(742, "Semillas 742", `Dejé lista [Huerto 743](#local_${id(9743)}). Para empezar, abre esa sesión y elige la carpeta de salida.`,
+    "abre esa sesión y elige la carpeta de salida");
+  heldFile(LOCAL745, "Cuaderno 745");
+  sends(744, "Riego 744", `Preparé [Cuaderno 745](#${LOCAL745}) y quedó en pausa antes de su primer paso.\n\nPara seguir, ve a la otra sesión y aprueba el plan.`,
+    "ve a la otra sesión y aprueba el plan");
+  heldFile(`local_${id(9747)}`, "Compost 747", id(747));
+  sends(746, "Mulch 746", `[Compost 747](#local_${id(9747)}) is ready to begin. Open that session and approve its plan.`,
+    "open that session and approve its plan", true);
 }
 
 // 417. A session only the Claude app knows (no event here), with an accented title.
@@ -804,6 +843,34 @@ wrap(134, "Ready to commit the note?", [{ l: "ignored", a: "commit" }, { l: "Kee
   ]);
   wrap(135, "Should I post the note?", [{ l: "Yes, post it" }, { l: "x", a: "verify" }], { tp });
 }
+// 785–787. A turn you didn't start (a note from a session it started) after a question with
+// buttons: 785 asks the same again with choices added, and keeps the buttons; 786 asks something
+// else, and has none; 787 had your own prompt in between, and has none.
+{
+  const note = '<system-reminder> The session "Shed" you started finished a turn.';
+  const held = (n: number, mine: string | null, again: string) => {
+    const rows: object[] = [
+      { type: "user", message: { content: `Plan the porch lights ${n}` } },
+      { type: "assistant", message: { content: [{ type: "tool_use", id: `toolu_w${n}`, name: "mcp__ccd_turn__wrap_up",
+        input: { recap: "The plan is ready.", ask: "Should I order the porch lights tonight?", actions: [{ label: "Order them" }, { label: "Wait" }] } }] } },
+      ...(mine ? [{ type: "user", message: { content: mine } }, said("Two strings, then.")] : []),
+      { type: "user", message: { content: note } }, said(again),
+    ];
+    const tp = transcript(`t${n}.jsonl`, rows);
+    ev(id(n), { ev: "UserPromptSubmit", prompt: `Plan the porch lights ${n}`, tp });
+    ev(id(n), { ev: "PreToolUse", tool: "mcp__ccd_turn__wrap_up", x: { recap: "The plan is ready.", ask: "Should I order the porch lights tonight?", acts: [{ l: "Order them" }, { l: "Wait" }] }, tp });
+    ev(id(n), { ev: "Stop", tp });
+    if (mine) {
+      ev(id(n), { ev: "UserPromptSubmit", prompt: mine, tp });
+      ev(id(n), { ev: "Stop", tp });
+    }
+    ev(id(n), { ev: "UserPromptSubmit", prompt: note, tp });
+    ev(id(n), { ev: "Stop", tp });
+  };
+  held(785, null, "Done with the list. Should I order the porch lights tonight: 1) yes, or 2) wait until Friday?");
+  held(786, null, "Done with the list. Which bulbs should I order, warm or cool?");
+  held(787, "Make it two strings", "Done with the list. Should I order the porch lights tonight: 1) yes, or 2) wait until Friday?");
+}
 // 147: its next-step box asks, its closing ends on a longer question, and the app's note
 // repeats the closing's. After a restart it still asks: the box's question isn't lost.
 {
@@ -961,6 +1028,17 @@ const start = (d = dir, extra: Record<string, string> = {}) => {
 };
 let server = start();
 
+// Forgets where reading the log stopped, with the server stopped: the next start reads the log's
+// tail again over sessions.db. serverOutput from `from` on says how that start read it.
+function forgetPosition(d: string) {
+  const db = new Database(join(d, "sessions.db"));
+  db.exec("PRAGMA busy_timeout = 5000");
+  db.query("DELETE FROM meta WHERE key = 'log_pos'").run();
+  db.close();
+  rmSync(join(d, "events.pos.json"), { force: true });
+}
+const readTail = (from: number) => serverOutput.slice(from).includes("the log read from its last part");
+
 async function history(q = ""): Promise<any> {
   return (await fetch(`http://127.0.0.1:${PORT}/api/history?limit=200&q=${encodeURIComponent(q)}`)).json();
 }
@@ -1061,6 +1139,8 @@ try {
   check("a task's schedule in words", digest?.schedule === "Weekdays at 9:30 AM", digest?.schedule);
   check("its next run is the next weekday at 9:30", Boolean(next && digest.next > Date.now() && next.getHours() === 9 && next.getMinutes() === 30 && next.getDay() >= 1 && next.getDay() <= 5), digest?.next);
   check("19 its last run is linked, asks you, and nothing was missed", digest?.lastRun?.sid === id(19) && digest?.lastRun?.status === "asks" && digest?.missed === null, digest);
+  check("a task carries its model ID, and a field of another shape is dropped",
+    task("t-digest")?.model === "claude-sonnet-5-5" && task("t-paused")?.model === "" && task("t-hourly")?.model === "", [task("t-digest")?.model, task("t-paused")?.model]);
   check("19 the run knows its task", find(s, 19)?.task === "t-digest" && find(s, 19)?.taskName === "Weekday digest", find(s, 19));
   check("what needs you comes first: a task whose last run asks you, and one that can't run",
     ["t-digest", "t-blocked", "t-stuck"].every((id) => snap.tasks?.slice(0, 3).some((x: any) => x.id === id)), snap.tasks?.map((x: any) => x.id));
@@ -1126,6 +1206,11 @@ try {
   await Bun.sleep(300);
   gone.abort();
   s = await state();
+  check("785 a turn you didn't start that asks the same again keeps the earlier buttons",
+    find(s, 785)?.status === "asks" && JSON.stringify(find(s, 785)?.answers) === JSON.stringify([{ label: "Order them" }, { label: "Wait" }]), find(s, 785));
+  check("785 and its title is still your prompt, not the note", find(s, 785)?.title === "Plan the porch lights 785", find(s, 785)?.title);
+  check("786 one that asks something else has none", find(s, 786)?.status === "asks" && !find(s, 786)?.answers, find(s, 786));
+  check("787 after your own prompt, none", find(s, 787)?.status === "asks" && !find(s, 787)?.answers, find(s, 787));
   const a130 = find(s, 130);
   check("130 the card gets the question's buttons, and the mod is there", a130?.status === "asks" && a130?.answers?.length === 2 &&
     a130.answers[0].label === "Yes, post it" && !a130.answers[0].app && a130.canAnswer === true && !a130.reply, a130);
@@ -1247,7 +1332,7 @@ try {
 
   check("5 new prompt clears recap and ask", find(s, 5)?.status === "working" && !find(s, 5)?.ask && !find(s, 5)?.recap, find(s, 5));
   check("610 a question the app still marks stays when the app closes the process, with no answering from the card",
-    find(s, 610)?.status === "asks" && find(s, 610)?.needsYou === true && find(s, 610)?.ask === "Approve the new layout" && !find(s, 610)?.canSay && !find(s, 610)?.canAnswer, find(s, 610));
+    find(s, 610)?.status === "asks" && find(s, 610)?.needsYou === true && find(s, 610)?.ask === "Approve the new layout" && !find(s, 610)?.canSay && !find(s, 610)?.canAnswer && find(s, 610)?.paused === true, find(s, 610));
 
   // The interrupt check needs 8 s of quiet
   await Bun.sleep(10_000);
@@ -1282,9 +1367,29 @@ try {
   await Bun.sleep(400);
   s = await state();
   check("138 a new closing removes the old reply and shows its own buttons", !find(s, 138)?.reply && find(s, 138)?.answers?.[0]?.label === "Yes, tag it" && find(s, 138)?.needsYou === true, find(s, 138));
+  {
+    const words = (n: number) => snap.attention?.find((a: any) => a.sid === id(n))?.words;
+    check("740 sends you to a session the app hasn't started: it asks, naming it by the link's words",
+      find(s, 740)?.status === "asks" && find(s, 740)?.needsYou === true && find(s, 740)?.ask === "open \u201CGarden beds\u201D and approve its plan" &&
+      words(740) === find(s, 740)?.ask, [find(s, 740), words(740)]);
+    check("742 the same with a session whose ID the app gave from the start: it asks, naming it by its title",
+      find(s, 742)?.status === "asks" && find(s, 742)?.ask === "abre \u201CHuerto 743\u201D y elige la carpeta de salida", find(s, 742));
+    check("746 closed by the app while its note asks: it still needs you", find(s, 746)?.needsYou === true, find(s, 746));
+    check("744 the same, in Spanish, with the link a paragraph above", find(s, 744)?.status === "asks" &&
+      find(s, 744)?.ask === "ve a \u201CCuaderno 745\u201D y aprueba el plan", find(s, 744));
+  }
+  // The Claude app starts 741: it gives it a Claude Code ID, and 741 gets its first prompt. 743 gets its own.
+  heldFile(LOCAL741, "Garden beds, spring", id(741));
+  ev(id(741), { ev: "UserPromptSubmit", prompt: "Approve the plan", t: Date.now() });
+  ev(id(743), { ev: "UserPromptSubmit", prompt: "La carpeta de salida es la de siempre", t: Date.now() });
+  ev(id(747), { ev: "UserPromptSubmit", prompt: "Approved", t: Date.now() });
   await Bun.sleep(6000); // 137's answer was handed over about 18 s ago and no prompt came
   s = await state();
   check("137 an answer handed over that never became a prompt fails, and it needs you again", find(s, 137)?.reply?.state === "failed" && find(s, 137)?.needsYou === true, find(s, 137));
+  check("740 once the session it sent you to starts, it doesn't need you", find(s, 740)?.status === "done" && find(s, 740)?.needsYou === false, find(s, 740));
+  check("742 the same, with the ID known from the start", find(s, 742)?.status === "done" && find(s, 742)?.needsYou === false, find(s, 742));
+  check("746 closed, once the session it sent you to starts: it doesn't need you", find(s, 746)?.needsYou === false, find(s, 746));
+  check("744 its session hasn't started: it still asks", find(s, 744)?.status === "asks" && find(s, 744)?.needsYou === true, find(s, 744));
   check("131 its prompt ends the question and the answer", find(s, 131)?.status === "working" && !find(s, 131)?.answers && !find(s, 131)?.reply, find(s, 131));
   check("77 the notice that its command ended brings it back to done", find(s, 77)?.status === "done" && find(s, 77)?.commandCount === 0, find(s, 77));
   // Checked after the long wait: the server also reads the usage every 5 s, in case a file event is missed.
@@ -1341,10 +1446,10 @@ try {
   check("611 before the app's note, its request reads as asking you", find(s, 611)?.status === "asks", find(s, 611));
   check("600 a request without a question mark in a turn the app read as ready for review is done", find(s, 600)?.status === "done" && !find(s, 600)?.needsYou, find(s, 600));
   check("601 a real question in a turn the app read as ready for review still asks", find(s, 601)?.status === "asks" && find(s, 601)?.needsYou === true, find(s, 601));
-  check("602 a question the app still marks needs you past a day", find(s, 602)?.status === "asks" && find(s, 602)?.needsYou === true && find(s, 602)?.ask === "Pick the paint for the garden fence", find(s, 602));
+  check("602 a question the app still marks needs you past a day", find(s, 602)?.status === "asks" && find(s, 602)?.needsYou === true && find(s, 602)?.ask === "Pick the paint for the garden fence" && !find(s, 602)?.paused, find(s, 602));
   check("603 one you opened in the app since stops needing you after a day", find(s, 603)?.status === "asks" && find(s, 603)?.needsYou === false, find(s, 603));
   check("604 a closed session's question the app still marks asks you, with no answering from the card",
-    find(s, 604)?.status === "asks" && find(s, 604)?.needsYou === true && find(s, 604)?.ask === "Choose the tagline for the banner" && !find(s, 604)?.canSay && !find(s, 604)?.canAnswer, find(s, 604));
+    find(s, 604)?.status === "asks" && find(s, 604)?.needsYou === true && find(s, 604)?.ask === "Choose the tagline for the banner" && !find(s, 604)?.canSay && !find(s, 604)?.canAnswer && find(s, 604)?.paused === true, find(s, 604));
   check("605 a closed session the app read as complete stays closed", find(s, 605)?.status === "ended" && !find(s, 605)?.needsYou, find(s, 605));
   check("606 a terminal session closed after its question stays closed", find(s, 606)?.status === "ended" && !find(s, 606)?.needsYou, find(s, 606));
   check("607 an archived one doesn't need you", !find(s, 607)?.needsYou, find(s, 607));
@@ -1483,6 +1588,18 @@ try {
     const p170 = find(list, 170)?.permit;
     check("permit: a mod holding the ask gives the card what it asks, held", p170?.id === "p170" && p170?.tool === "Bash" && p170?.what === SECRET_WHAT &&
       p170?.state === "held" && p170?.allow === undefined && find(list, 170)?.needsYou === true, find(list, 170));
+    // 182: another tool of the batch finishes while the ask is held: the card keeps its Allow and
+    // Deny, and the session still needs you (it took them away before).
+    waitOn(182, "WebFetch");
+    await until((l) => find(l, 182)?.status === "waiting");
+    const h182 = holdPermit(182, { id: "p182", tool: "WebFetch", what: "https://example.invalid/notes" });
+    await until((l) => !!find(l, 182)?.permit);
+    at(182, { ev: "PostToolUse", tool: "Read" });
+    await Bun.sleep(1200);
+    const l182 = await state();
+    check("permit: another tool's result beside the held ask leaves the card its Allow and Deny", find(l182, 182)?.status === "waiting" && find(l182, 182)?.permit?.id === "p182" && find(l182, 182)?.needsYou === true, find(l182, 182));
+    at(182, { ev: "PostToolUse", tool: "WebFetch" });
+    await settled(h182);
     const w173 = find(list, 173)?.permit?.what ?? "";
     check("permit: a long ask on several lines is one line, cut to 300", w173.length === 300 && w173.startsWith("printf 'first line' && echo second xxx") && !/\s\s|\n|\t/.test(w173), w173);
     check("permit: two asks in one session, the card shows the oldest", find(list, 180)?.permit?.id === "p180a", find(list, 180)?.permit);
@@ -1761,6 +1878,9 @@ try {
   const keyBefore = await readPluginKey(dir);
   server.kill();
   await server.exited;
+  // The Claude app starts 745 while the server is down: the next one finds 744 done at its start.
+  heldFile(LOCAL745, "Cuaderno 745", id(745));
+  ev(id(745), { ev: "UserPromptSubmit", prompt: "Aprobado", t: Date.now() });
   // The app writes 611's note while the server is down: the next one reads it at its start, with
   // the session's time at its last line, 20 s after its turn.
   writeFileSync(join(appDir, `local_${id(611)}.json`), JSON.stringify({
@@ -1818,6 +1938,9 @@ try {
   }
   check("pin: after a restart, the pins are still there", find(s, 5)?.pinned === true && !find(s, 13)?.pinned && JSON.stringify([...(snap.pins ?? [])].sort()) === JSON.stringify([id(5), id(991)]), snap.pins);
   check("15 after a restart, the permission mode is still there", find(s, 15)?.pm === "plan", find(s, 15)?.pm);
+  check("744 after a restart, the session it sent you to started meanwhile: done", find(s, 744)?.status === "done" && find(s, 744)?.needsYou === false, find(s, 744));
+  check("740 and 742 after a restart, still done", [740, 742].every((n) => find(s, n)?.status === "done" && find(s, n)?.needsYou === false),
+    [740, 742].map((n) => [n, find(s, n)?.status]));
   check("724 after a restart, the step handed to Loom stays done", find(s, 724)?.status === "done" && find(s, 724)?.needsYou === false, find(s, 724));
   {
     const db = new Database(join(dir, "sessions.db"), { readonly: true });
@@ -1855,12 +1978,44 @@ try {
       await Bun.sleep(200);
     }
     check("usage: past the week's reset, it starts again at 0% with the next reset a week on, until the next reading",
-      w?.rolled === true && w.pct === 0 && Math.abs(w.resets - (past + 7 * 86400_000)) < 2000 && w.samples?.length === 0, w);
+      w?.rolled === true && w.pct === 0 && Math.abs(w.resets - (past + 7 * 86400_000)) < 2000 && w.samples?.length === 0 && w.refills?.length === 0, w);
+  }
+  // A limit reset: the share drops far under the week's top while the week keeps its reset time.
+  // The drop alone isn't shown; a second reading confirms it, and the history keeps both.
+  {
+    const resetsAt = Math.floor(Date.now() / 1000) + 2 * 86400;
+    const t = Date.now();
+    const put = (at: number, pct: number) =>
+      writeFileSync(join(dir, "usage.json"), JSON.stringify({ at: at / 1000, week: { used_percentage: pct, resets_at: resetsAt }, five_hour: null }));
+    const until = async (ok: (w: any) => boolean) => {
+      for (let i = 0; i < 40; i++) {
+        await state();
+        if (ok(snap.usage?.week)) break;
+        await Bun.sleep(200);
+      }
+      return snap.usage?.week;
+    };
+    put(t, 70);
+    await until((w) => w?.pct === 70 && !w.rolled);
+    put(t + 1000, 4);
+    await Bun.sleep(6500); // read by now: the server reads the usage every 6 s too, in case a file event is missed
+    await state();
+    const held = snap.usage?.week;
+    put(t + 2 * 60_000, 7);
+    const w = await until((w) => w?.pct === 7);
+    const lines = readFileSync(join(dir, "usage-history.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => r.resets === resetsAt * 1000);
+    check("usage: a limit reset waits for a second reading, then the week has a refill and the new allowance's share",
+      held?.pct === 70 && held.refills?.length === 0 && w?.pct === 7 && w.refills?.length === 1 && w.refills[0].before === 70 &&
+      Math.abs(w.refills[0].at - (t + 1000)) < 2 && JSON.stringify(lines.map((r) => r.pct)) === "[70,4,7]",
+      { held, w, lines });
   }
   check("145 after a restart, its side session's question still shows only there", find(s, 145)?.status === "done" && find(s, 145)?.needsYou === false && find(s, 146)?.status === "asks", [find(s, 145), find(s, 146)]);
   check("87 after a restart, a question it passes on still shows only in its session", find(s, 87)?.status === "done" && find(s, 88)?.status === "asks", [find(s, 87), find(s, 88)]);
   check("120 after a restart, the answered pick stays answered", find(s, 120)?.status === "done" && find(s, 120)?.needsYou === false, find(s, 120));
   check("147 after a restart, a next-step box that asks still asks, whatever the app's note says", find(s, 147)?.status === "asks" && find(s, 147)?.needsYou === true, find(s, 147));
+  check("785 after a restart, the held buttons come back from the transcript, and 786 and 787 still have none",
+    JSON.stringify(find(s, 785)?.answers) === JSON.stringify([{ label: "Order them" }, { label: "Wait" }]) && !find(s, 786)?.answers && !find(s, 787)?.answers,
+    [find(s, 785)?.answers, find(s, 786)?.answers, find(s, 787)?.answers]);
   check("135 after a restart, the buttons come back from the transcript", JSON.stringify(find(s, 135)?.answers) === JSON.stringify([{ label: "Yes, post it" }, { label: "Verify", app: "verify" }]) &&
     find(s, 135)?.canAnswer === false && find(s, 135)?.status === "asks", find(s, 135));
   check("195 after a restart, the advisor comes back from sessions.db", find(s, 195)?.advisor?.model === "claude-fable-5-2", find(s, 195));
@@ -1887,9 +2042,11 @@ try {
   // Where reading stopped is lost: the log's tail is read again over sessions.db, and nothing counts twice.
   server.kill();
   await server.exited;
-  rmSync(join(dir, "events.pos.json"), { force: true });
+  forgetPosition(dir);
+  const tailFrom = serverOutput.length;
   server = start();
   s = await state();
+  check("worked: with where it stopped forgotten, the log's tail is read again", readTail(tailFrom), serverOutput.slice(tailFrom, tailFrom + 300));
   check("worked: the whole log read again over sessions.db counts nothing twice", find(s, 301)?.worked === exact[301] && find(s, 305)?.worked === exact[305] && find(s, 303)?.worked === exact[303] &&
     (find(s, 304)?.worked ?? 0) >= 5 * M && (find(s, 304)?.worked ?? 0) < 9 * M, [find(s, 301)?.worked, find(s, 305)?.worked, find(s, 303)?.worked, find(s, 304)?.worked]);
   ev(id(304), { ev: "Stop", t: Date.now() });
@@ -1911,6 +2068,105 @@ try {
   const up = await state().catch(() => null);
   check("a garbage sessions.db: the server starts fresh and keeps it aside", find(up ?? [], 147)?.status === "working" &&
     existsSync(join(bad, "sessions.db.bad")) && (await history()).sessions?.some((x: any) => x.sid === id(147)), up && find(up, 147));
+
+  // 760–764. sessions.db busy, then the server killed: where reading the log stopped is written
+  // with the rows it covers, so nothing read while sessions.db refused writes is lost. Meanwhile
+  // the page stays quick (a write waits a moment only, then is tried again) and History and
+  // Insights answer. A stop folds the write-ahead log into sessions.db.
+  server.kill();
+  await server.exited;
+  {
+    const ldir = mkdtempSync(join(tmpdir(), "csm-test-lock-"));
+    const L = join(ldir, "events.jsonl");
+    const add = (n: number, e: object) => appendFileSync(L, JSON.stringify({ sid: id(n), cwd: "/tmp/demo", t: Date.now(), ...e }) + "\n");
+    add(760, { ev: "UserPromptSubmit", prompt: "Sort the seed packets" });
+    server = start(ldir);
+    await state();
+    await Bun.sleep(2600); // 760 is written, with where reading stopped
+    const lock = new Database(join(ldir, "sessions.db"));
+    lock.exec("PRAGMA busy_timeout = 5000");
+    lock.exec("BEGIN IMMEDIATE"); // holds the write lock until the rollback below
+    for (const n of [761, 762, 763]) add(n, { ev: "UserPromptSubmit", prompt: `Label the jars, shelf ${n - 760}` });
+    let worst = 0;
+    let seen = false;
+    for (const until = Date.now() + 9000; Date.now() < until; ) { // past several writes and retries
+      const t0 = performance.now();
+      const st = await state();
+      worst = Math.max(worst, performance.now() - t0);
+      seen ||= [761, 762, 763].every((n) => find(st, n));
+      await Bun.sleep(200);
+    }
+    check("761 sessions.db busy: the new sessions show anyway", seen);
+    check("762 sessions.db busy: the page answers quickly", worst < 1500, Math.round(worst));
+    const hist = await fetch(`http://127.0.0.1:${PORT}/api/history?limit=50`);
+    check("763 sessions.db busy: History answers", hist.status === 200 && (await hist.json()).sessions?.some((x: any) => x.sid === id(760)), hist.status);
+    const insi = await fetch(`http://127.0.0.1:${PORT}/api/insights?range=day`);
+    check("763 sessions.db busy: Insights answers", insi.status === 200, insi.status);
+    server.kill(9); // a crash, with nothing written since the lock
+    await server.exited;
+    lock.exec("ROLLBACK");
+    lock.close();
+    const crashFrom = serverOutput.length;
+    server = start(ldir);
+    const back = await state();
+    check("760 after a crash while sessions.db was busy, nothing read meanwhile is lost", [760, 761, 762, 763].every((n) => find(back, n)), back.map((x: any) => x.sid.slice(-3)));
+    check("760 and the start reads on from where sessions.db says it stopped, with no file of its own", serverOutput.slice(crashFrom).includes("the log read from where it stopped") && !existsSync(join(ldir, "events.pos.json")),
+      serverOutput.slice(crashFrom, crashFrom + 200));
+    await Bun.sleep(2600);
+    server.kill(); // SIGTERM, as the app stops it
+    await server.exited;
+    const copy = mkdtempSync(join(tmpdir(), "csm-test-copy-"));
+    writeFileSync(join(copy, "sessions.db"), readFileSync(join(ldir, "sessions.db")));
+    const alone = new Database(join(copy, "sessions.db"));
+    const kept = (alone.query(`SELECT count(*) AS n FROM sessions WHERE sid IN (${[760, 761, 762, 763].map((x) => `'${id(x)}'`).join(", ")})`).get() as any).n;
+    alone.close();
+    const wal = existsSync(join(ldir, "sessions.db-wal")) ? statSync(join(ldir, "sessions.db-wal")).size : 0;
+    check("764 a stop folds the write-ahead log in: sessions.db alone holds every row", kept === 4 && wal === 0, [kept, wal]);
+    // 768. An update from a version that kept where it stopped in events.pos.json: the first start
+    // reads on from there, then sessions.db keeps it and the old file goes.
+    const pd = new Database(join(ldir, "sessions.db"));
+    const pos = (pd.query("SELECT value FROM meta WHERE key = 'log_pos'").get() as any)?.value;
+    pd.query("DELETE FROM meta WHERE key = 'log_pos'").run();
+    pd.close();
+    writeFileSync(join(ldir, "events.pos.json"), String(pos));
+    add(768, { ev: "UserPromptSubmit", prompt: "Oil the gate hinges" });
+    const upFrom = serverOutput.length;
+    server = start(ldir);
+    const up = await state();
+    await Bun.sleep(500);
+    const pd2 = new Database(join(ldir, "sessions.db"), { readonly: true });
+    const kept2 = (pd2.query("SELECT value FROM meta WHERE key = 'log_pos'").get() as any)?.value;
+    pd2.close();
+    check("768 after an update, the log is read on from the old file's position; then sessions.db keeps it and the file goes",
+      typeof pos === "string" && serverOutput.slice(upFrom).includes("the log read from where it stopped") && !!find(up, 768) && !existsSync(join(ldir, "events.pos.json")) && typeof kept2 === "string",
+      [typeof pos, serverOutput.slice(upFrom, upFrom + 200), existsSync(join(ldir, "events.pos.json")), typeof kept2]);
+    server.kill();
+    await server.exited;
+  }
+
+  // 765–767. sessions.db can't be used (a folder in its place): the server runs on with History in
+  // memory and the page says why; once it can be used, the server stops so the app starts it again.
+  {
+    const mdir = mkdtempSync(join(tmpdir(), "csm-test-mem-"));
+    mkdirSync(join(mdir, "sessions.db"));
+    const mlog = join(mdir, "events.jsonl");
+    writeFileSync(mlog, JSON.stringify({ sid: id(765), cwd: "/tmp/demo", t: Date.now(), ev: "UserPromptSubmit", prompt: "Water the ferns" }) + "\n");
+    // An older version's position file, at the log's end: with nothing loaded from sessions.db,
+    // the start reads the log's tail anyway, so 765 still shows.
+    const mb = readFileSync(mlog);
+    writeFileSync(join(mdir, "events.pos.json"), JSON.stringify({ ino: statSync(mlog).ino, offset: mb.length, tail: mb.subarray(Math.max(0, mb.length - 64)).toString("base64") }));
+    server = start(mdir, { CSM_DB_RETRY_MS: "1000", CSM_PARENT_PID: String(process.pid) });
+    const st = await state();
+    check("765 sessions.db can't be used: the server starts with its sessions and says History isn't saved", !!find(st, 765) && String(snap?.storage).startsWith("sessions.db can't be used: "), snap?.storage);
+    const mh = await fetch(`http://127.0.0.1:${PORT}/api/history?limit=50`);
+    check("766 sessions.db can't be used: History answers from memory", mh.status === 200 && (await mh.json()).sessions?.some((x: any) => x.sid === id(765)), mh.status);
+    rmSync(join(mdir, "sessions.db"), { recursive: true });
+    const code = await Promise.race([server.exited, Bun.sleep(8000).then(() => "still running")]);
+    check("767 once sessions.db can be used, the server stops for the app to start it again", code === 4, code);
+    server = start(mdir);
+    const again = await state();
+    check("767 started again, it saves History and says nothing", !!find(again, 765) && !snap?.storage && statSync(join(mdir, "sessions.db")).isFile(), snap?.storage);
+  }
 
   // Working times filled in once from the log, for the turns read before counting began. 401 had
   // a turn counted live (30 min) and an older one only the log has (1 h, in events.1.jsonl); 402
@@ -1967,16 +2223,20 @@ try {
       db.close();
       check("fill: a session with no row gets nothing, and the totals are in sessions.db", !none && !!row && Object.values(JSON.parse(row).d as Record<string, number>).reduce((a, b) => a + b, 0) === H, [none, row]);
     }
-    // Live counting goes on after it: 401 works 10 min more.
-    appendFileSync(join(fill, "events.jsonl"), line(id(401), { ev: "UserPromptSubmit", prompt: "One more", t: Date.now() - 10 * M }) + line(id(401), { ev: "Stop", t: Date.now() }));
+    // Live counting goes on after it: 401 works 10 min more (one clock reading for both ends, or a
+    // millisecond between two readings makes it 10 min and 1 ms).
+    const t401 = Date.now();
+    appendFileSync(join(fill, "events.jsonl"), line(id(401), { ev: "UserPromptSubmit", prompt: "One more", t: t401 - 10 * M }) + line(id(401), { ev: "Stop", t: t401 }));
     await Bun.sleep(2600);
     f = await state();
     check("fill: live counting adds on top of it", find(f, 401)?.worked === H + 40 * M, find(f, 401)?.worked);
     server.kill();
     await server.exited;
-    rmSync(join(fill, "events.pos.json"), { force: true }); // and the whole log is read again too
+    forgetPosition(fill); // and the whole log is read again too
+    const fillFrom = serverOutput.length;
     server = start(fill);
     await state();
+    check("fill: with where it stopped forgotten, the log's tail is read again", readTail(fillFrom), serverOutput.slice(fillFrom, fillFrom + 300));
     await Bun.sleep(3000);
     f = await state();
     check("fill: a restart doesn't add it again", find(f, 401)?.worked === H + 40 * M && find(f, 402)?.worked === H, [find(f, 401)?.worked, find(f, 402)?.worked]);
@@ -2062,10 +2322,11 @@ try {
     // The whole log read again over sessions.db, and every file looked at again: nothing counts twice.
     server.kill();
     await server.exited;
-    rmSync(join(idir, "events.pos.json"), { force: true });
+    forgetPosition(idir);
     serverOutput = "";
     server = start(idir, { CSM_TOKENS: "1" });
     await state();
+    check("524 with where it stopped forgotten, the log's tail is read again", readTail(0), serverOutput.slice(0, 300));
     for (let i = 0; i < 30; i++) { r = await ins(); if (/tokens: read/.test(serverOutput)) break; await Bun.sleep(250); }
     await Bun.sleep(500);
     r = await ins();

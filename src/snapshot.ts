@@ -2,9 +2,10 @@
 
 import { basename } from "node:path";
 import { DAY_MS, HANDOFF_PENDING_MS, WEEK_MS } from "./config.ts";
-import { type Status, type Agent, type Session, tasks, sessions, pins } from "./state.ts";
+import { type Status, type Agent, type Session, tasks, sessions, pins, health } from "./state.ts";
 import { unlinked } from "../closing.ts";
-import { appWaits, relativesOf } from "./desktop.ts";
+import { appWaits, relativesOf, titleOf } from "./desktop.ts";
+import { cliOf } from "./turns.ts";
 import { runName, activeAgents, activeCommands } from "./agents.ts";
 import { type Blocked, blockedWords, madeTasks, reminderView, taskList } from "./tasks.ts";
 import { usageView } from "./usage.ts";
@@ -27,6 +28,25 @@ export const needsYou = (shown: Shown, last: number, now: number) =>
 // The same rule for a live session, with the answer you gave from its card: one on its way
 // means you answered; one that couldn't be sent needs you again. The same for a permission
 // you allowed or denied from its card.
+// A request that sends you to "that session" ("open that session and approve the plan", "abre
+// esa sesión") says which, when its closing points to just one: by its title, or by the words
+// of the closing's link while the Claude app hasn't started it. The card, the list of what
+// needs you and the menu bar read the same words. Only what's shown: the saved text stays.
+const THAT = /\b(that|the other) session\b|\b(esa|la otra) sesión(?![\p{L}\p{N}])/giu;
+function thatSession(s: Session, text: string | undefined): string | undefined {
+  if (!text || !text.match(THAT)) return text;
+  const links = s.relayLinks ?? [];
+  let title: string | undefined;
+  if (s.relayed?.length === 1) title = titleOf(s.relayed[0]);
+  else if (!s.relayed?.length && links.length === 1) {
+    const sid = cliOf(links[0].key);
+    title = sid ? titleOf(sid) : undefined;
+    if (!title || title === "another session") title = links[0].title;
+  }
+  if (!title || title === "another session") return text;
+  return text.replace(THAT, `\u201C${title.replace(/\$/g, "$$$$")}\u201D`);
+}
+
 export function sessionNeedsYou(s: Session, shown: Shown, now: number) {
   if ((shown === "asks" || shown === "error") && s.reply) return s.reply.state === "failed";
   if (shown === "waiting") {
@@ -140,13 +160,17 @@ export function snapshot() {
         wait: s.wait,
         waitKind: s.waitKind,
         recap: s.recap,
-        ask: unlinked(s.ask ?? s.askText),
+        ask: thatSession(s, unlinked(s.ask ?? s.askText)),
         // Its answer buttons, while it asks: a label, and the Claude app's action for one only
         // the app can do. canAnswer: its answers mod is there to take a click.
         answers: shown === "asks" && s.answers ? s.answers.map((a) => ({ label: a.label, ...(a.app ? { app: a.app } : {}) })) : undefined,
         canAnswer: shown === "asks" && !!s.answers && canAnswer(s.sid, now),
         // canSay: it waits on you and its mod is listening, so the app's mic can answer it.
         canSay: sayable(s) && canAnswer(s.sid, now),
+        // Its process is gone while its question still waits on you: the Claude app paused it
+        // (it does that to idle sessions when memory runs low) or closed it, so nothing takes an
+        // answer from the card until you open it there and send one.
+        paused: (shown === "asks" && s.status === "ended") || undefined,
         // The answer you gave from the card, a button's or your words, while it waits on you.
         reply: (shown === "asks" || shown === "done" || shown === "error") && s.reply ? { text: s.reply.text, state: s.reply.state, said: s.reply.i < 0 || undefined } : undefined,
         // The permission it waits on, while the plugin's hook holds it: what it asks, with
@@ -193,7 +217,7 @@ export function snapshot() {
   const all = withCloud(list, cloudSessions(now), now);
   const attention = attentionOf(all, taskViews, now);
   // pins: every pinned session's ID, older ones too, for the Pinned filter's count and History's rows.
-  return { now, server: SERVER, needs: attention.length, attention, sessions: all, tasks: taskViews, usage: usageView(now), pins: [...pins] };
+  return { now, server: SERVER, ...(health.storage ? { storage: health.storage } : {}), needs: attention.length, attention, sessions: all, tasks: taskViews, usage: usageView(now), pins: [...pins] };
 }
 
 // A cloud session needs you while it waits for your answer in the Claude app, by the same rule as

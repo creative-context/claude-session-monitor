@@ -33,8 +33,15 @@
   const hm = (ms) => { const m = Math.round(ms / 6e4); return `${Math.floor(m / 60)}h ${pad(m % 60)}m`; };
   const span = (ms) => { const s = Math.round((ms || 0) / 1000); return s < 60 ? `${s}s` : s < 3600 && Math.round(s / 60) < 60 ? `${Math.round(s / 60)}m` : hm(ms); };
   const exact = (ms) => { const s = Math.round((ms || 0) / 1000); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${pad(s % 60)}s` : hm(ms); };
-  // Tokens: "820", "4.2K", "52K", "3.1M", "214M", "1.5B".
-  const tok = (n) => { n = Math.round(n || 0); return n < 1e3 ? String(n) : n < 1e6 ? `${(n / 1e3).toFixed(n < 1e4 ? 1 : 0)}K` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e8 ? 1 : 0)}M` : `${(n / 1e9).toFixed(1)}B`; };
+  // Tokens: "820", "4.2K", "52K", "3.1M", "214M", "1.5B". One that rounds up to 1000 of its unit
+  // (999,999) is 1.0 of the next one, never "1000K".
+  const tok = (n) => {
+    n = Math.round(n || 0);
+    if (n < 1e3) return String(n);
+    const [d, u, fine] = n < 1e6 ? [1e3, "K", 1e4] : n < 1e9 ? [1e6, "M", 1e8] : [1e9, "B", Infinity];
+    const s = (n / d).toFixed(n < fine ? 1 : 0);
+    return Number(s) >= 1000 && u !== "B" ? `${(n / d / 1e3).toFixed(1)}${u === "K" ? "M" : "B"}` : `${s}${u}`;
+  };
   const times = (n) => `${n} ${n === 1 ? "time" : "times"}`;
   const short = (t) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
   const dayWords = (t) => new Date(t).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
@@ -169,8 +176,9 @@
     const tokTile = d.tokOn && ["Output tokens", tok(f.out), d.filling ? FILLING : `<b>${tok(f.inp)}</b> input`, d.filling ? null : change(d, "out", "tokens"), d.filling ? null : ["out", "out", tok]];
     let planFig = "—", planSub = "No reading yet";
     if (typeof p.pct === "number" && p.resets) {
-      const w = { pct: p.pct, resets: p.resets, samples: p.samples ?? [] }, pc = U ? U.pace(w, d.j.now) : { key: "", say: "" };
-      planFig = `${Math.floor(p.pct)}%`;
+      const w = { pct: p.pct, resets: p.resets, samples: p.samples ?? [], refills: p.refills ?? [] }, pc = U ? U.pace(w, d.j.now) : { key: "", say: "" };
+      // After a limit reset, the week's total: 100 for each reset plus the share in use.
+      planFig = `${Math.floor(100 * w.refills.length + p.pct)}%`;
       const say = pc.say ? `<span class="${["hot", "limit", "fast"].includes(pc.key) ? "warn" : "ok"}">${esc(pc.say)}</span> · ` : "";
       planSub = `${say}resets ${esc(U ? U.resetWords(p.resets, false, d.j.now) : short(p.resets))}`;
     }
@@ -247,12 +255,14 @@
     el.innerHTML = s + "</svg>";
   }
 
-  // The window by time: its labels and tooltips.
+  // The window by time: its labels and tooltips. A week's or a month's first bar also holds the
+  // window's first hours, before its day (src/insights.ts), so its tooltip starts at the window's start.
   function timeLabels(d) {
-    const sl = d.slots, n = sl.length;
+    const sl = d.slots, n = sl.length, from = d.j.from;
+    const first = (b) => `${dayWords(from)}, ${hourWords(new Date(from).getHours())} – ${dayWords(b.at)}`;
     return {
       labels: sl.map((b, i) => (d.key === "day" ? hr3(b.at) : d.key === "week" ? new Date(b.at).toLocaleDateString("en-US", { weekday: "short" }) : i === 0 || i === Math.floor(n / 2) || i === n - 1 ? short(b.at) : "")),
-      tips: sl.map((b) => (d.key === "day" ? `${hr3(b.at)}–${hr3(b.at + 3 * H)}` : dayWords(b.at))),
+      tips: sl.map((b, i) => (d.key === "day" ? `${hr3(b.at)}–${hr3(b.at + 3 * H)}` : i === 0 && from < b.at ? first(b) : dayWords(b.at))),
     };
   }
 
@@ -311,16 +321,30 @@
   function drawPlan(d) {
     const p = d.j.plan ?? {}, el = $("plan"), leg = $("pleg"), weeks = p.weeks ?? [];
     put(leg, `<span><i class="this"></i>This week</span>${weeks.length ? `<span><i class="past"></i>${weeks.length === 1 ? "The week before" : `The ${weeks.length} before`}</span>` : ""}<span><i class="dash"></i>Even pace</span>`);
-    const now = d.j.now, start = p.resets - 7 * DAY, samples = p.samples ?? [];
-    const w = Math.floor(el.clientWidth), h = Math.max(120, Math.floor(el.clientHeight)), x = (i) => 30 + i * ((w - 40) / 7), xt = (t) => x((t - start) / DAY), y = (v) => h - 18 - (h - 36) * (v / 100);
+    const now = d.j.now, start = p.resets - 7 * DAY, refills = p.refills ?? [];
+    // The week's readings as totals: each share within its allowance plus 100 for each limit
+    // reset before it, the same scale as the weeks before (planWeeks). A reset before 100 steps up.
+    const before = (t) => refills.filter((r) => r.at <= t).length;
+    const samples = (p.samples ?? []).flatMap(([t, q]) => { const k = before(t), r = refills.find((x) => x.at === t); return r ? [[t, 100 * (k - 1) + r.before], [t, 100 * k + q]] : [[t, 100 * k + q]]; });
+    const total = 100 * refills.length + p.pct;
+    // The scale grows past 100 when a week passes it (and to this week's ceiling after a reset),
+    // with a grid line for each 100.
+    const top = 100 * Math.max(1, Math.ceil(Math.max(total, ...weeks.flat()) / 100), refills.length ? refills.length + 1 : 1);
+    const w = Math.floor(el.clientWidth), h = Math.max(120, Math.floor(el.clientHeight)), x = (i) => 30 + i * ((w - 40) / 7), xt = (t) => x((t - start) / DAY), y = (v) => h - 18 - (h - 36) * (v / top);
     const days = Math.max(0, Math.min(7, Math.floor((now - start) / DAY)));
     const at = (t) => { let v = 0; for (const [ts, q] of samples) if (ts <= t) v = q; return v; };
     const thisWeek = Array.from({ length: days + 1 }, (_, i) => at(start + i * DAY)); // at each day's start, up to today's
-    const line = [[start, 0], ...samples.filter(([t]) => t > start && t <= now), [Math.min(now, p.resets), p.pct]];
+    const line = [[start, 0], ...samples.filter(([t]) => t > start && t <= now), [Math.min(now, p.resets), total]];
     const labels = Array.from({ length: 7 }, (_, i) => new Date(start + i * DAY).toLocaleDateString("en-US", { weekday: "short" })).concat("Reset");
     let s = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><line class="in-grid" x1="30" x2="${w}" y1="${y(0)}" y2="${y(0)}"/>`;
-    for (const t of [50, 100]) s += `<line class="in-grid" x1="30" x2="${w}" y1="${y(t)}" y2="${y(t)}" opacity=".5"/><text x="0" y="${y(t) + 3}">${t}%</text>`;
-    s += `<path d="M${x(0)},${y(0)} L${x(7)},${y(100)}" class="pace" fill="none"/>`;
+    for (const t of top === 100 ? [50, 100] : Array.from({ length: top / 100 }, (_, i) => 100 * (i + 1))) s += `<line class="in-grid" x1="30" x2="${w}" y1="${y(t)}" y2="${y(t)}" opacity=".5"/><text x="0" y="${y(t) + 3}">${t}%</text>`;
+    // The even pace of each allowance: from its start at its floor to the week's reset at its top,
+    // the ones that ended up to their reset.
+    if (!refills.length) s += `<path d="M${x(0)},${y(0)} L${x(7)},${y(100)}" class="pace" fill="none"/>`;
+    else {
+      const from = [start, ...refills.map((r) => r.at)];
+      s += `<path d="${from.map((f, k) => { const to = k < refills.length ? refills[k].at : p.resets, v = 100 * k + ((to - f) / (p.resets - f)) * 100; return `M${xt(f).toFixed(1)},${y(100 * k).toFixed(1)} L${xt(to).toFixed(1)},${y(v).toFixed(1)}`; }).join(" ")}" class="pace" fill="none"/>`;
+    }
     const path = (v) => v.map((q, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(q).toFixed(1)}`).join("");
     for (const v of weeks) s += `<path class="draw past" pathLength="1" d="${path(v)}" fill="none"/>`;
     const last = line.at(-1);
@@ -332,7 +356,7 @@
       s += `<text x="${i === 7 ? w - 1 : x(i)}" y="${h - 4}" text-anchor="${i === 7 ? "end" : "middle"}">${name}</text>`;
       const mine = thisWeek[i];
       const tipWords = `${i === 7 ? "At the reset" : `${name}, at the day's start`}\nThis week ${mine == null ? "not there yet" : `${Math.floor(mine)}%`}${weeks.length ? `\nBefore: ${weeks.map((v) => `${v[i]}%`).join(", ")}` : ""}`;
-      s += `<g class="col"><line class="xl" x1="${x(i)}" x2="${x(i)}" y1="${y(100)}" y2="${y(0)}"/>${weeks.map((v) => `<circle class="hd past" cx="${x(i)}" cy="${y(v[i])}" r="3"/>`).join("")}${mine != null ? `<circle class="hd" cx="${x(i)}" cy="${y(mine)}" r="4"/>` : ""}`;
+      s += `<g class="col"><line class="xl" x1="${x(i)}" x2="${x(i)}" y1="${y(top)}" y2="${y(0)}"/>${weeks.map((v) => `<circle class="hd past" cx="${x(i)}" cy="${y(v[i])}" r="3"/>`).join("")}${mine != null ? `<circle class="hd" cx="${x(i)}" cy="${y(mine)}" r="4"/>` : ""}`;
       s += `<rect x="${Math.max(0, x(i) - st / 2)}" y="0" width="${Math.min(st, w - Math.max(0, x(i) - st / 2))}" height="${h - 18}" fill="transparent" data-tip="${esc(tipWords)}"/></g>`;
     });
     el.innerHTML = s + "</svg>";

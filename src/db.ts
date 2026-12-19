@@ -4,15 +4,16 @@ import { Database } from "bun:sqlite";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DIR, LOG, WEEK_MS, FORGET_MS, MAX_SESSIONS } from "./config.ts";
-import { type Status, type Session, type Reminder, tasks, sessions, pins, dirty, allDirty, clean, bump, FUTURE_SLACK_MS } from "./state.ts";
+import { type Status, type Session, type Reminder, tasks, sessions, pins, dirty, allDirty, clean, bump, health, FUTURE_SLACK_MS } from "./state.ts";
 import { unlinked } from "../closing.ts";
 import { relativesOf } from "./desktop.ts";
 import { madeTasks } from "./tasks.ts";
 import { activeAgents } from "./agents.ts";
 import { type Shown, brokenOnce, needsYou, sessionNeedsYou, shownStatus, mostActive } from "./snapshot.ts";
 import { addWorked, mergeWorked, parseWorked, setWorkedLoader, setWorkingSink, storedWorked, totalOf, workedMs, workedOf, workedFromLog } from "./worked.ts";
-import { pruneTokens, tokensDatabase } from "./tokens.ts";
-import { addWorking, flushStats, pruneStats, statsFailed, statsPending, statsWritten, turnStarted, useDatabase, workedPiece } from "./stats.ts";
+import { pruneTokens, tokenStatements, tokensDatabase } from "./tokens.ts";
+import { addWorking, flushStats, pruneStats, statsFailed, statsPending, statsTables, statsWritten, turnStarted, useDatabase, workedPiece } from "./stats.ts";
+import { type Position, currentPosition, dropOldPosition, isPosition, oldPosition } from "./log.ts";
 
 // Every session is kept in ~/.claude-session-monitor/sessions.db: the main view shows
 // the last 7 days, History shows all of it. Only what the cards show is stored (titles,
@@ -21,24 +22,180 @@ import { addWorking, flushStats, pruneStats, statsFailed, statsPending, statsWri
 export let db: Database;
 let upsert: ReturnType<Database["prepare"]>;
 
-// A sessions.db that can't be opened (not a database, or damaged) is moved aside as
-// sessions.db.bad, with its -wal and -shm, and a fresh one starts: History starts over, but the
-// server never fails at startup again and again over it.
+const FILE = () => join(DIR, "sessions.db");
+// A sessions.db that can't be opened (not a database, or damaged where open or a check at the
+// start reads) is moved aside as sessions.db.bad, with its -wal and -shm, a fresh one starts and
+// gets the rows that can still be read from the old one: the server never fails at startup again
+// and again over it. Any other trouble (still locked after the long wait, read-only, a folder in
+// its place, a table without a column it needs) isn't the file's fault: History isn't saved this
+// run, the page says so, and the file is looked at again every minute (fileWorksAgain).
+export let memoryOnly = false;
 export function openDatabase() {
-  const file = join(DIR, "sessions.db");
+  const file = FILE();
+  let err: unknown;
   try {
     open(file);
+    return;
   } catch (e) {
     try { db?.close(); } catch {}
-    // Only a file that isn't a database or is damaged moves aside; a locked one, a full disk
-    // or a permission error is not the file's fault and is thrown for the caller to see.
-    const code = (e as { code?: string })?.code ?? "";
-    if (code !== "SQLITE_NOTADB" && code !== "SQLITE_CORRUPT") throw e;
+    err = e;
+  }
+  const code = (err as { code?: string })?.code ?? "";
+  if (code === "SQLITE_NOTADB" || code === "SQLITE_CORRUPT") {
     let bad = `${file}.bad`;
     for (let n = 2; existsSync(bad); n++) bad = `${file}.bad${n}`; // never over an earlier one
-    for (const end of ["", "-wal", "-shm"]) if (existsSync(file + end)) renameSync(file + end, `${bad}${end}`);
-    console.error(`${new Date().toISOString()} sessions.db couldn't be opened (${e instanceof Error ? e.message : e}); moved it to ${bad.split("/").pop()} and started a new one`);
-    open(file);
+    try {
+      for (const end of ["", "-wal", "-shm"]) if (existsSync(file + end)) renameSync(file + end, `${bad}${end}`);
+      console.error(`${new Date().toISOString()} sessions.db couldn't be opened (${messageOf(err)}); moved it to ${bad.split("/").pop()} and started a new one`);
+      open(file);
+      salvage(bad);
+      return;
+    } catch (e) {
+      try { db?.close(); } catch {}
+      err = e;
+    }
+  }
+  inMemory(err);
+}
+
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n", 1)[0].slice(0, 200);
+
+// What the page says when History isn't being saved, by what went wrong.
+function troubleWords(e: unknown) {
+  const code = (e as { code?: string })?.code ?? "";
+  const why = code.startsWith("SQLITE_READONLY") ? "it's read-only"
+    : code === "SQLITE_BUSY" || code === "SQLITE_LOCKED" ? "another program keeps it locked"
+    : code.startsWith("SQLITE_CANTOPEN") || code.startsWith("SQLITE_IOERR") || code === "SQLITE_PERM" ? "it can't be opened"
+    : code === "SQLITE_FULL" ? "the disk is full"
+    : "it isn't in a form this version can use";
+  return `sessions.db can't be used: ${why}.`;
+}
+
+function inMemory(e: unknown) {
+  console.error(`${new Date().toISOString()} sessions.db can't be used (${messageOf(e)}); History isn't saved until it can be`);
+  memoryOnly = true;
+  health.storage = troubleWords(e);
+  open(":memory:");
+}
+
+// Whether sessions.db can be opened and written now, on a connection of its own that changes
+// nothing: the same check, then what open() does to the file (its tables, Insights' and the
+// tokens', every statement prepared) in a transaction rolled back. Anything open() would trip
+// on trips here too, so the server never restarts into the same trouble.
+export function fileWorksAgain() {
+  let d: Database | undefined;
+  try {
+    d = new Database(FILE());
+    d.exec("PRAGMA busy_timeout = 1000");
+    d.exec("PRAGMA journal_mode = WAL");
+    checkWhole(d);
+    d.exec("BEGIN IMMEDIATE");
+    try {
+      tables(d);
+      statsTables(d);
+      for (const st of Object.values(tokenStatements(d))) st.finalize();
+      d.query("UPDATE sessions SET last_at = ?1 WHERE last_at > ?2").run(Date.now(), Date.now() + FUTURE_SLACK_MS);
+      fillSearch(d);
+      for (const sql of STATEMENTS) d.prepare(sql).finalize();
+    } finally {
+      d.exec("ROLLBACK");
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try { d?.close(); } catch {}
+  }
+}
+
+// A file whose pages don't hold together fails at once, with the code a damaged file gets, so
+// it's set aside before anything reads it (a damaged index otherwise breaks History later).
+function checkWhole(d: Database) {
+  const found = (d.query("PRAGMA quick_check").all() as Record<string, string>[]).map((r) => Object.values(r)[0]);
+  if (found.length === 1 && found[0] === "ok") return;
+  throw Object.assign(new Error(`damaged: ${String(found[0] ?? "").split("\n").slice(0, 2).join(" ")}`), { code: "SQLITE_CORRUPT" });
+}
+
+// What can still be read from a set-aside file, into the fresh one: every table both have, so
+// History, Insights' hours and tokens and what meta marks as done (filling in working times, when
+// counting began) come back as they were, and nothing counts twice. Sessions go a range of rowids
+// at a time, so a damaged page loses only its own range; a table without sequential rowids is read
+// in one pass, as far as it reads. A sessions row must look like one: a damaged page can read back
+// as junk instead of failing. Where reading the log stopped stays behind: the log's tail is read again.
+function salvage(bad: string) {
+  let old: Database | undefined;
+  let sessionsBack = 0;
+  try {
+    old = new Database(bad, { readonly: true });
+    const theirs = new Set((old.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name));
+    const mine = db.query("SELECT name, sql FROM sqlite_master WHERE type = 'table'").all() as { name: string; sql: string }[];
+    for (const { name, sql } of mine) {
+      if (!theirs.has(name) || !/^[a-z]{1,20}$/.test(name)) continue;
+      try {
+        const n = copyTable(old, name, name === "sessions" && !/WITHOUT ROWID/i.test(sql));
+        if (name === "sessions") sessionsBack = n;
+      } catch (e) {
+        console.error(`${new Date().toISOString()} ${name} couldn't be read back from ${bad.split("/").pop()}: ${messageOf(e)}`);
+      }
+    }
+    fillSearch(db);
+    useDatabase(db); // what Insights and tokens hold in memory, from the rows now in
+    tokensDatabase(db);
+  } catch (e) {
+    // A file that isn't a database has nothing to read back: no line for it.
+    if ((e as { code?: string })?.code !== "SQLITE_NOTADB") console.error(`${new Date().toISOString()} reading back from ${bad.split("/").pop()} stopped: ${messageOf(e)}`);
+  } finally {
+    try { old?.close(); } catch {}
+    if (sessionsBack) console.error(`${new Date().toISOString()} ${sessionsBack} sessions read back from ${bad.split("/").pop()}`);
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const sane = (t: unknown) => Number.isInteger(t) && (t as number) > 1_500_000_000_000 && (t as number) < Date.now() + 864e5;
+// Which rows of a set-aside file come back, by table.
+const KEEP: Record<string, (r: any) => boolean> = {
+  sessions: (r) => typeof r.sid === "string" && UUID.test(r.sid) && sane(r.last_at) && (r.first_at == null || sane(r.first_at)),
+  meta: (r) => typeof r.key === "string" && r.key !== "log_pos",
+};
+
+function copyTable(old: Database, name: string, byRowid: boolean) {
+  const theirs = new Set((old.query(`PRAGMA table_info(${name})`).all() as { name: string }[]).map((c) => c.name));
+  const cols = (db.query(`PRAGMA table_info(${name})`).all() as { name: string }[]).map((c) => c.name).filter((c) => theirs.has(c));
+  if (!cols.length) return 0;
+  // meta's values win over the fresh file's (when counting began); elsewhere the fresh file is empty.
+  const put = db.prepare(`INSERT OR ${name === "meta" ? "REPLACE" : "IGNORE"} INTO ${name} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`);
+  const keep = KEEP[name] ?? (() => true);
+  let n = 0;
+  const take = (rows: any[]) => db.transaction(() => {
+    for (const r of rows) {
+      if (!keep(r)) continue;
+      try { if (put.run(...cols.map((c) => r[c] ?? null)).changes) n++; } catch {}
+    }
+  })();
+  const list = cols.join(", ");
+  if (byRowid) {
+    let top = 0;
+    try { top = Number((old.query(`SELECT max(rowid) AS n FROM ${name}`).get() as any)?.n) || 0; } catch { top = 1_000_000; }
+    const read = old.prepare(`SELECT ${list} FROM ${name} WHERE rowid BETWEEN ?1 AND ?2`);
+    for (let from = 0; from <= Math.min(top, 1_000_000); from += 200) {
+      try { take(read.all(from, from + 199) as any[]); } catch {}
+    }
+    read.finalize();
+  } else {
+    const rows: any[] = [];
+    try { for (const r of old.query(`SELECT ${list} FROM ${name}`).iterate()) rows.push(r); } catch {}
+    take(rows);
+  }
+  put.finalize();
+  return n;
+}
+
+// On the way out: the write-ahead log folded into sessions.db, so the file alone holds it all.
+export function closeDatabase() {
+  try {
+    if (!memoryOnly) db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  } finally {
+    db.close();
   }
 }
 
@@ -56,42 +213,7 @@ export function refreshSearch(sid: string) {
   if (saved) setSearch!.run(searchText(saved), sid);
 }
 
-function open(file: string) {
-  db = new Database(file);
-  db.exec("PRAGMA busy_timeout = 5000");
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec(`CREATE TABLE IF NOT EXISTS sessions (
-    sid TEXT PRIMARY KEY, title TEXT, prompt TEXT, project TEXT, cwd TEXT, app_cwd TEXT, tp TEXT,
-    first_at INTEGER, last_at INTEGER, status TEXT, outcome TEXT, recap TEXT, ask TEXT, error TEXT,
-    note TEXT, model TEXT, pid INTEGER, archived INTEGER NOT NULL DEFAULT 0)`);
-  // Added later: databases from before have no task column yet.
-  const cols = (db.query("PRAGMA table_info(sessions)").all() as any[]).map((c) => c.name);
-  if (!cols.includes("task")) db.exec("ALTER TABLE sessions ADD COLUMN task TEXT");
-  if (!cols.includes("sched")) db.exec("ALTER TABLE sessions ADD COLUMN sched TEXT"); // its reminders and the tasks it set up
-  if (!cols.includes("wait")) db.exec("ALTER TABLE sessions ADD COLUMN wait TEXT"); // what a waiting session waits on
-  if (!cols.includes("relay")) db.exec("ALTER TABLE sessions ADD COLUMN relay TEXT"); // its turn start and whose question it passes on
-  if (!cols.includes("advisor")) db.exec("ALTER TABLE sessions ADD COLUMN advisor TEXT"); // the model that advises it, while one is on
-  if (!cols.includes("advisor_read")) db.exec("ALTER TABLE sessions ADD COLUMN advisor_read INTEGER"); // how far its transcript was read for it
-  if (!cols.includes("pm")) db.exec("ALTER TABLE sessions ADD COLUMN pm TEXT"); // its permission mode, from the hook's last event
-  // When you pinned it, or null. Only the pin route writes it: the upsert below never touches it.
-  if (!cols.includes("pinned_at")) db.exec("ALTER TABLE sessions ADD COLUMN pinned_at INTEGER");
-  // Its time working per day, the last 8 days, how far it was counted and when a turn still
-  // working started (src/worked.ts). Times only.
-  if (!cols.includes("worked")) db.exec("ALTER TABLE sessions ADD COLUMN worked TEXT");
-  // What History's search looks in (title, prompt, folder and recap), without accents or
-  // capitals: SQLite's lower() knows only A to Z, so "Éxito" was never found by "éxito".
-  if (!cols.includes("search")) db.exec("ALTER TABLE sessions ADD COLUMN search TEXT");
-  // The end of its last turn counted for Insights (src/stats.ts): one time.
-  if (!cols.includes("stats")) db.exec("ALTER TABLE sessions ADD COLUMN stats TEXT");
-  // Things done once, such as filling in the working times from the log (backfillWorked).
-  db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
-  useDatabase(db); // Insights' hourly counts and needs-you times (src/stats.ts)
-  tokensDatabase(db); // and its tokens, filled only with Count tokens on (src/tokens.ts)
-  db.exec("CREATE INDEX IF NOT EXISTS sessions_last ON sessions(last_at)");
-  // A time saved past now (a clock that ran ahead) would keep its session on top for good.
-  db.query("UPDATE sessions SET last_at = ?1 WHERE last_at > ?2").run(Date.now(), Date.now() + FUTURE_SLACK_MS);
-  db.exec("CREATE INDEX IF NOT EXISTS sessions_task ON sessions(task, first_at)");
-  upsert = db.prepare(`INSERT INTO sessions
+const UPSERT = `INSERT INTO sessions
     (sid, title, prompt, project, cwd, app_cwd, tp, first_at, last_at, status, outcome, recap, ask, error, note, model, pid, archived, task, sched, wait, relay, advisor, advisor_read, pm, worked, stats)
     VALUES ($sid, $title, $prompt, $project, $cwd, $app_cwd, $tp, $first_at, $last_at, $status, $outcome, $recap, $ask, $error, $note, $model, $pid, $archived, $task, $sched, $wait, $relay, $advisor, $advisor_read, $pm, $worked, $stats)
     ON CONFLICT(sid) DO UPDATE SET
@@ -108,18 +230,97 @@ function open(file: string) {
       advisor = CASE WHEN excluded.advisor_read IS NULL THEN advisor ELSE excluded.advisor END,
       advisor_read = coalesce(excluded.advisor_read, advisor_read), pm = coalesce(excluded.pm, pm),
       -- A session met again in memory reads its row's count first (src/worked.ts); one not read yet keeps it.
-      worked = coalesce(excluded.worked, worked), stats = coalesce(excluded.stats, stats)`);
-  textOf = db.prepare("SELECT title, prompt, project, recap FROM sessions WHERE sid = ?");
-  setSearch = db.prepare("UPDATE sessions SET search = ?1 WHERE sid = ?2 AND search IS NOT ?1"); // only when it differs
-  // Rows from before the search column, or written by an older version, get theirs once.
-  const missing = db.query("SELECT sid, title, prompt, project, recap FROM sessions WHERE search IS NULL").all() as any[];
-  if (missing.length) db.transaction(() => { for (const r of missing) setSearch!.run(searchText(r), r.sid); })();
-  const one = db.prepare("SELECT worked FROM sessions WHERE sid = ?");
+      worked = coalesce(excluded.worked, worked), stats = coalesce(excluded.stats, stats)`;
+
+// The sessions table, its columns added over time, and meta.
+function tables(d: Database) {
+  d.exec(`CREATE TABLE IF NOT EXISTS sessions (
+    sid TEXT PRIMARY KEY, title TEXT, prompt TEXT, project TEXT, cwd TEXT, app_cwd TEXT, tp TEXT,
+    first_at INTEGER, last_at INTEGER, status TEXT, outcome TEXT, recap TEXT, ask TEXT, error TEXT,
+    note TEXT, model TEXT, pid INTEGER, archived INTEGER NOT NULL DEFAULT 0)`);
+  // Added later: databases from before have no task column yet.
+  const cols = (d.query("PRAGMA table_info(sessions)").all() as any[]).map((c) => c.name);
+  if (!cols.includes("task")) d.exec("ALTER TABLE sessions ADD COLUMN task TEXT");
+  if (!cols.includes("sched")) d.exec("ALTER TABLE sessions ADD COLUMN sched TEXT"); // its reminders and the tasks it set up
+  if (!cols.includes("wait")) d.exec("ALTER TABLE sessions ADD COLUMN wait TEXT"); // what a waiting session waits on
+  if (!cols.includes("relay")) d.exec("ALTER TABLE sessions ADD COLUMN relay TEXT"); // its turn start and whose question it passes on
+  if (!cols.includes("advisor")) d.exec("ALTER TABLE sessions ADD COLUMN advisor TEXT"); // the model that advises it, while one is on
+  if (!cols.includes("advisor_read")) d.exec("ALTER TABLE sessions ADD COLUMN advisor_read INTEGER"); // how far its transcript was read for it
+  if (!cols.includes("pm")) d.exec("ALTER TABLE sessions ADD COLUMN pm TEXT"); // its permission mode, from the hook's last event
+  // When you pinned it, or null. Only the pin route writes it: the upsert below never touches it.
+  if (!cols.includes("pinned_at")) d.exec("ALTER TABLE sessions ADD COLUMN pinned_at INTEGER");
+  // Its time working per day, the last 8 days, how far it was counted and when a turn still
+  // working started (src/worked.ts). Times only.
+  if (!cols.includes("worked")) d.exec("ALTER TABLE sessions ADD COLUMN worked TEXT");
+  // What History's search looks in (title, prompt, folder and recap), without accents or
+  // capitals: SQLite's lower() knows only A to Z, so "Éxito" was never found by "éxito".
+  if (!cols.includes("search")) d.exec("ALTER TABLE sessions ADD COLUMN search TEXT");
+  // The end of its last turn counted for Insights (src/stats.ts): one time.
+  if (!cols.includes("stats")) d.exec("ALTER TABLE sessions ADD COLUMN stats TEXT");
+  // Things done once, such as filling in the working times from the log (backfillWorked), and
+  // where reading the log stopped (log_pos), written with the rows it covers.
+  d.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
+  d.exec("CREATE INDEX IF NOT EXISTS sessions_last ON sessions(last_at)");
+  d.exec("CREATE INDEX IF NOT EXISTS sessions_task ON sessions(task, first_at)");
+}
+
+// Rows from before the search column, or written by an older version, get theirs once.
+function fillSearch(d: Database) {
+  const missing = d.query("SELECT sid, title, prompt, project, recap FROM sessions WHERE search IS NULL").all() as any[];
+  const set = d.prepare("UPDATE sessions SET search = ?1 WHERE sid = ?2");
+  if (missing.length) d.transaction(() => { for (const r of missing) set.run(searchText(r), r.sid); })();
+  set.finalize();
+}
+
+const TEXT_OF = "SELECT title, prompt, project, recap FROM sessions WHERE sid = ?";
+const SET_SEARCH = "UPDATE sessions SET search = ?1 WHERE sid = ?2 AND search IS NOT ?1";
+const PUT_META = "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)";
+const WORKED_OF = "SELECT worked FROM sessions WHERE sid = ?";
+const STATEMENTS = [UPSERT, TEXT_OF, SET_SEARCH, PUT_META, WORKED_OF];
+
+let putMeta: ReturnType<Database["prepare"]> | undefined;
+let savedPos = ""; // the position sessions.db holds, as written
+let oldDropped = false;
+
+function open(file: string) {
+  db = new Database(file);
+  // Opening waits for a file another program has busy; once open, a write waits a moment only
+  // (BUSY_MS), since the event loop that serves the page waits with it, and a failed write is
+  // tried again: where reading the log stopped moves only with the rows.
+  db.exec("PRAGMA busy_timeout = 5000");
+  db.exec("PRAGMA journal_mode = WAL");
+  checkWhole(db);
+  tables(db);
+  useDatabase(db); // Insights' hourly counts and needs-you times (src/stats.ts)
+  tokensDatabase(db); // and its tokens, filled only with Count tokens on (src/tokens.ts)
+  // A time saved past now (a clock that ran ahead) would keep its session on top for good.
+  db.query("UPDATE sessions SET last_at = ?1 WHERE last_at > ?2").run(Date.now(), Date.now() + FUTURE_SLACK_MS);
+  upsert = db.prepare(UPSERT);
+  textOf = db.prepare(TEXT_OF);
+  setSearch = db.prepare(SET_SEARCH); // only when it differs
+  fillSearch(db);
+  putMeta = db.prepare(PUT_META);
+  savedPos = (db.query("SELECT value FROM meta WHERE key = 'log_pos'").get() as { value?: string } | null)?.value ?? "";
+  const one = db.prepare(WORKED_OF);
   setWorkedLoader((sid) => parseWorked((one.get(sid) as { worked?: string } | null)?.worked));
   // Each new piece of working time goes to Insights' hours, written with the row that counted it.
   setWorkingSink(workedPiece, turnStarted);
   pins.clear();
   for (const r of db.query("SELECT sid FROM sessions WHERE pinned_at IS NOT NULL").all() as { sid: string }[]) pins.add(r.sid);
+  db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+}
+const BUSY_MS = Number(process.env.CSM_BUSY_MS) || 250;
+
+// Where the last write left reading the log: every event before it is in the rows. Read at the
+// start, once loadRecent has the rows back; a start right after an update reads the old file's.
+export function savedPosition(): Position | undefined {
+  try {
+    const p = savedPos ? JSON.parse(savedPos) : undefined;
+    if (isPosition(p)) return p;
+  } catch {}
+  // An older version's file counts only with the rows it was saved with: a sessions.db with no
+  // session in it (new, or made after one that couldn't be used) reads the log's tail instead.
+  return db.query("SELECT 1 FROM sessions LIMIT 1").get() ? oldPosition() : undefined;
 }
 
 // Pins a session or takes its pin off, from its card or its row: this week's (written first
@@ -239,7 +440,12 @@ const rowsFault = (e: unknown) => {
   return typeof n !== "number" || [18, 19, 20, 25].includes(n & 0xff); // TOOBIG, CONSTRAINT, MISMATCH, RANGE
 };
 export function persist(all = false) {
-  if (!db || (!all && !allDirty && !dirty.size && !statsPending())) return;
+  if (!db) return;
+  // Where reading the log stopped goes with the rows it covers, in the same transaction.
+  const pos = currentPosition();
+  const posText = pos ? JSON.stringify(pos) : "";
+  const movePos = posText !== "" && posText !== savedPos;
+  if (!all && !allDirty && !dirty.size && !statsPending() && !movePos) return;
   const look = all || allDirty ? [...sessions.values()] : [...dirty].flatMap((sid) => sessions.get(sid) ?? []);
   clean();
   const changed: Row[] = [];
@@ -248,7 +454,9 @@ export function persist(all = false) {
     try { row = rowOf(s); } catch (e) { brokenOnce(s.sid, "not saved", e); continue; } // the others still are
     if (!sameRow(written.get(s.sid), row)) changed.push(row);
   }
-  if (!changed.length && !statsPending()) return;
+  if (!changed.length && !statsPending() && !movePos) return;
+  let kept = 0;
+  let posWritten = false;
   try {
     db.transaction(() => {
       for (const row of changed) {
@@ -262,10 +470,17 @@ export function persist(all = false) {
           refused.add(row.$sid);
           continue;
         }
+        kept++;
         refreshSearch(row.$sid);
       }
       // Insights' hourly counts, with the rows whose `to` and turn mark counted them (src/stats.ts).
       flushStats(db);
+      // The position passes these events only when their rows are in: a write whose every row was
+      // refused (a table this version can't write) holds it, so a start reads those events again.
+      if (movePos && (kept || !changed.length)) {
+        putMeta!.run("log_pos", posText);
+        posWritten = true;
+      }
     })();
   } catch (e) {
     statsFailed(); // they wait for the next write
@@ -273,14 +488,26 @@ export function persist(all = false) {
     throw e;
   }
   statsWritten();
+  if (posWritten) {
+    savedPos = posText;
+    // The file older versions kept it in goes once sessions.db has one.
+    if (!oldDropped && !memoryOnly) { dropOldPosition(); oldDropped = true; }
+  }
   // Only once they're in: a write that failed leaves them as not written.
   for (const row of changed) if (!refused.delete(row.$sid)) written.set(row.$sid, row);
 }
 
 // On startup, the last week comes back from the database, so a restart loses nothing.
+// A row that can't be read back is left out alone (logged once); a query that fails throws, and
+// then the log is read from its tail instead of from the saved position (server.ts).
 export function loadRecent() {
   const rows = db.query("SELECT * FROM sessions WHERE last_at >= ? AND archived = 0").all(Date.now() - WEEK_MS) as any[];
   for (const r of rows) {
+    try { loadRow(r); } catch (e) { brokenOnce(String(r?.sid), "not read back", e); }
+  }
+}
+function loadRow(r: any) {
+  {
     // A session saved as busy with no process to check is not busy anymore.
     const status: Status = (r.status === "working" || r.status === "waiting") && !r.pid ? "idle" : r.status ?? "idle";
     // Its time working: a turn saved as working that no process can carry on ends at its last event.

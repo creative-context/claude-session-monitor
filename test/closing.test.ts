@@ -112,6 +112,9 @@ const rows: [string, Row][] = [
   ["66 its own question beside a link", { text: `I started ${link} for the icons. Should I also push the branch?`, is: "asks", ask: "Should I also push the branch?" }],
   ["68 questions under a lead-in that relays them", { text: `La sesión ${link} te hace dos preguntas; contéstalas en esa sesión:\n\n1. ¿Quién la va a ver?\n2. ¿Qué tamaños?`, is: "relayed", relayed: ["cli-draft"] }],
   ["70 its own question after a relayed one", { text: `Aparte, ${link} te espera en esa sesión.\n\n¿Subo los cambios?`, is: "asks", ask: "¿Subo los cambios?" }],
+  ["a question heading the numbered choices it ends on", { text: "Dejé listo el borrador del aviso para el equipo.\n\n**¿Qué hago?**\n1. **(Recomendada)** Mandarlo así hoy en la tarde.\n2. Mandarlo mañana con las fechas nuevas.\n3. Cambiar algún punto antes. Dime cuál.", is: "asks", ask: "¿Qué hago?" }],
+  ["the same in English", { text: "The release notes are drafted.\n\nWhich should I do?\n1. Publish them now.\n2. Wait for the last fix.\n3. Change a line first. Tell me which.", is: "asks", ask: "Which should I do?" }],
+  ["a question about the work heading a list of findings asks nothing", { text: "Revisé el reporte.\n\n¿Qué cambió?\n1. El total ahora suma bien.\n2. Las fechas van en orden.", is: "done" }],
   ["72 a question in a point of the closing list", { text: "Quedó terminada la primera parte.\n\n**Lo que queda:**\n1. **La segunda parte, el menú.** Es grande: de 6 a 10 rondas. ¿La arranco?\n2. **Los textos de la portada** siguen siendo propuesta mía.\n3. **Los zips son de la versión 2.0.** Si vas a mandar algo, los saco con un comando.", is: "asks", ask: "La segunda parte, el menú. ¿La arranco?" }],
   ["73 a point that needs your approval", { text: "Here's where it stands:\n\n- The build passes.\n\n- The icons need your approval before I export them.\n\n- The zips are still on 2.0. Nothing else changed. No new commits.", is: "asks", ask: /need your approval/ }],
   ["a version number inside the request", { text: "El instalador ya compila.\n\nPara etiquetar la 3.4.2 (con la 3.4.1 adentro) necesito tu visto bueno. Dejé las notas en la carpeta.", is: "asks", ask: /^Para etiquetar la 3\.4\.2 \(con la 3\.4\.1 adentro\) necesito tu visto bueno\.$/ }],
@@ -134,6 +137,10 @@ const rows: [string, Row][] = [
   ["relay: short name, English", { text: "The client change is done. You still need to answer billing-api's two questions in its own session.", is: "relayed", relayed: ["cli-billing"], others: byName }],
   ["relay: a session left waiting, by its title", { text: "Terminé lo mío. La sesión Draft review 58 se quedó esperando que le digas qué portada usar.", is: "relayed", relayed: ["cli-draft"] }],
   ["relay: short name, English, waiting",{ text: "Done here. billing-api is waiting for you to answer two questions in its session.", is: "relayed", relayed: ["cli-billing"], others: byName }],
+  ["not a relay: asked of itself, English", { text: `I set up ${link}. Should I open that session and start it?`, is: "asks", ask: /Should I open that session/ }],
+  ["not a relay: asked of itself, Spanish", { text: `Dejé lista ${link}. ¿Abro esa sesión y la arranco?`, is: "asks", ask: /Abro esa sesión/ }],
+  ["not a relay: an aside after its own question", { text: `Revisé ${link}. ¿Subo los cambios? Abre esa sesión si quieres ver el detalle.`, is: "asks", ask: /Subo los cambios/ }],
+  ["not a relay: an aside after its own question, English", { text: `I reviewed ${link}. Should I push the changes? Open that session for the details.`, is: "asks", ask: /push the changes/ }],
   ["not a relay: this session's own name", { text: "Terminé el cambio. ¿Subo billing-api a main?", is: "asks", others: byName, own: ["billing-api"] }],
   ["not a relay: a name with no word of waiting", { text: "Ya quedó la parte de billing-api. ¿Subo los cambios?", is: "asks", others: byName }],
 
@@ -197,6 +204,24 @@ test("a relayed session is listed among the ones that wait for you", () => {
   const r = classifyClosing(`Aparte, ${link} te espera en esa sesión.\n\n¿Subo los cambios?`, others, []);
   expect(r.relays).toEqual(["cli-draft"]);
   expect(classifyClosing("Falta que respondas las preguntas de billing-api en su sesión (local_1a2b3c4d).", others, []).relays).toEqual(["cli-billing"]);
+  expect(classifyClosing(`${link} se detuvo antes de empezar. Abre esa sesión y elige la carpeta de salida.`, others, []).relays).toEqual(["cli-draft"]);
+  // Only for something to do there: "if you want the detail" sends you nowhere.
+  expect(classifyClosing(`Terminé las pruebas. Si quieres ver el detalle, abre esa sesión: ${link}.`, others, []).relays).toEqual([]);
+  expect(classifyClosing(`The tests pass. If you want the details, open that session: ${link}.`, others, []).relays).toEqual([]);
+});
+
+// Sent to another session to act there: what you do is in that session, and this one asks
+// nothing of its own (the Claude app's note on the turn may, src/desktop.ts).
+test("a closing that sends you to a linked session lists it, and asks nothing", () => {
+  for (const text of [
+    `The ${link} session paused before its first step. Open that session and approve the plan.`,
+    `${link} se detuvo antes de empezar. Abre esa sesión y elige la carpeta de salida.`,
+    `Arranqué ${link} para los íconos.\n\nPara seguir, ve a la otra sesión y aprueba el plan.`,
+  ]) {
+    const r = classifyClosing(text, others, []);
+    expect(r.ask).toBeUndefined();
+    expect(r.relays).toEqual(["cli-draft"]);
+  }
 });
 
 test("a linked session that waits for you to pick is listed, and this one asks nothing", () => {

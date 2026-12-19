@@ -38,6 +38,8 @@ export function readTasks(file: string): Task[] {
         created: timeOf(t.createdAt),
         lastRunAt: timeOf(t.lastRunAt),
         lastScheduledFor: timeOf(t.lastScheduledFor),
+        // Only a model ID: anything else in the field is left where it is.
+        model: typeof t.model === "string" && /^claude-[a-z0-9.\[\]-]{1,60}$/.test(t.model) ? t.model : undefined,
         skips: skipsOf(t.id, timeOf(t.lastRunAt) ?? 0),
       }));
   } catch {
@@ -242,6 +244,7 @@ export function taskList(now: number) {
       project: t.cwd ? basename(t.cwd) : "",
       cwd: t.cwd ?? "",
       file: t.file ?? "",
+      model: t.model ?? "",
       next: nextOf(t, now),
       missed: missed ? prev : null,
       blocked,

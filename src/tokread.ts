@@ -54,10 +54,13 @@ export function replyOf(row: any, fileSid: string): Reply | null {
   return [idHash(id), t, sid, list];
 }
 
-// The replies in buf[0, end) (whole lines), each ID once.
+const outOf = (r: Reply) => r[3].reduce((n, p) => n + p[1], 0);
+// The replies in buf[0, end) (whole lines), each ID once: of its copies, the one with the most
+// output (one copied while it was still being written has less), as two reads apart count it
+// (src/tokens.ts applyRead), so where a read starts and ends changes nothing.
 export function repliesIn(buf: Buffer, end: number, fileSid: string): Reply[] {
   const out: Reply[] = [];
-  const seen = new Set<number>();
+  const seen = new Map<number, number>(); // ID -> its place in out
   let below = -1; // the line already looked at
   for (let i = buf.indexOf(MARK); i >= 0 && i < end; i = buf.indexOf(MARK, i + MARK.length)) {
     if (i <= below) continue;
@@ -68,7 +71,10 @@ export function repliesIn(buf: Buffer, end: number, fileSid: string): Reply[] {
     let row: any;
     try { row = JSON.parse(buf.toString("utf8", ls, le)); } catch { continue; }
     const r = replyOf(row, fileSid);
-    if (r && !seen.has(r[0])) { seen.add(r[0]); out.push(r); }
+    if (!r) continue;
+    const at = seen.get(r[0]);
+    if (at == null) { seen.set(r[0], out.length); out.push(r); }
+    else if (outOf(r) > outOf(out[at])) out[at] = r;
   }
   return out;
 }
@@ -145,10 +151,11 @@ export function allTranscripts(projects: string): [string, string][] {
 // writes nothing but stdout.
 export async function fillMain(projects: string) {
   const input = await new Response(Bun.stdin.stream()).text();
-  let offsets: Record<string, number> = {};
-  try { offsets = JSON.parse(input).offsets ?? {}; } catch {}
+  let offsets: Record<string, number> = {}, since = 0;
+  try { const j = JSON.parse(input); offsets = j.offsets ?? {}; since = Number(j.since) || 0; } catch {}
+  // A file not written since the oldest hour kept (240 days) holds nothing to count.
   const files = allTranscripts(projects).flatMap(([f, sid]) => {
-    try { const st = statSync(f); return [{ f, sid, size: st.size, mtime: st.mtimeMs }]; } catch { return []; }
+    try { const st = statSync(f); return st.mtimeMs >= since ? [{ f, sid, size: st.size, mtime: st.mtimeMs }] : []; } catch { return []; }
   }).sort((a, b) => b.mtime - a.mtime);
   let read = 0, replies = 0;
   for (const x of files) {

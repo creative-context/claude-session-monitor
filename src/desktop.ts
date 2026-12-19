@@ -103,6 +103,20 @@ export function saysTitle(text: string, title: string): boolean {
 // Only when it starts that way: "Give the OK to push, or ask for more changes" still asks.
 const OPEN_NOTE = /^(paste|send|share|drop|upload)( me| us| it)? (the next|your next|another|any other)\b/i;
 
+// Whose request the app's note passes on, for a turn whose closing asked nothing of its own: a
+// linked session's, when the closing says that session waits for you and the note names it,
+// or the note itself says it waits there ("Answer billing-api's questions in its session").
+export function noteRelays(s: Session, text: string): string[] {
+  let named = (s.relays ?? []).filter((sid) => {
+    const t = titleOf(sid);
+    return saysTitle(text, t) || sessionNames(text).some((ws) => hasWords(t, ws));
+  });
+  // The closing says another session waits for you: the note's request is that session's
+  // ("choose which to start with", "open that session and approve the plan").
+  if (!named.length && s.relays?.length) named = s.relays;
+  return [...new Set([...named, ...relayTargets(text, ...closingContext(s))])];
+}
+
 export function applyAppAsk(s: Session) {
   const a = s.appAsk;
   // A closed session keeps how its last turn ended (src/session.ts setStatus), and the note can
@@ -132,17 +146,7 @@ export function applyAppAsk(s: Session) {
     s.outcome = "asks";
     moveTurn(s, "done", "asks");
     s.askText = a.text;
-    // It passes on a linked session's question when the closing says that session waits
-    // for you and the note names it, or the note itself says it waits there ("Answer
-    // billing-api's questions in its session").
-    let named = (s.relays ?? []).filter((sid) => {
-      const t = titleOf(sid);
-      return saysTitle(a.text!, t) || sessionNames(a.text!).some((ws) => hasWords(t, ws));
-    });
-    // The closing asked nothing of its own and says another session waits for you: the
-    // note's request is that session's ("choose which to start with").
-    if (!named.length && s.relays?.length) named = s.relays;
-    s.relayed = [...new Set([...named, ...relayTargets(a.text, ...closingContext(s))])];
+    s.relayed = noteRelays(s, a.text);
     s.handoff = handoffFor(s, a.text); // "pick a glaze once Shed posts the samples", when this turn sent Shed a message
     bump(s);
   } else if (!a.text && s.outcome === "asks" && !s.ask && !(s.askText ?? "").includes("?")) {
@@ -349,6 +353,7 @@ export function readDesktopSessions() {
     if (JSON.stringify(d.ask) !== JSON.stringify(s.appAsk)) {
       s.appAsk = d.ask;
       applyAppAsk(s);
+      bump(s); // only its seen flag may have changed, which applyAppAsk doesn't act on, and that changes whether it needs you
     }
     if (d.title !== s.title || d.archived !== s.archived || d.model !== s.model || d.effort !== s.effort || d.ultra !== s.ultra ||
       d.cwd !== s.appCwd || d.task !== s.task) {

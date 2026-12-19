@@ -97,6 +97,9 @@ const read = (sel: string) => (page: any) => page.evaluate((sel: string) => {
 }, sel);
 const content = read("#content"), pop = read("#pop");
 const settle = (page: any) => page.waitForTimeout(250); // the 120 ms fade
+// An answer from a card lets the list go at once, so the card may be on its way to its new place:
+// the layout's glide takes 420 ms, run by anime.js, which the page's animations list doesn't show.
+const glided = (page: any) => page.waitForTimeout(500);
 
 // The sessions the page asked to open (the server would open the Claude app): caught here.
 const opened: string[] = [];
@@ -157,8 +160,9 @@ const measure = (c: any) => c.evaluate((el: HTMLElement) => {
   const parts = [...el.querySelectorAll(".a-b, .say, .count")] as HTMLElement[];
   return {
     h: Math.round(r.height), sized: !gridCard || Math.round(r.height) === Math.round(want),
+    title: Math.round(el.querySelector(":scope > .title")?.getBoundingClientRect().height ?? 0),
     footIn: !!f && f.bottom <= r.bottom - parseFloat(getComputedStyle(el).paddingBottom) + 2.5,
-    spill: parts.some((p) => { const b = p.getBoundingClientRect(); return b.right > r.right - 4 || b.left < r.left; })
+    spill: parts.some((p) => { if (!p.getClientRects().length) return false; const b = p.getBoundingClientRect(); return b.right > r.right - 4 || b.left < r.left; }) // one hidden has no box
       || (!!foot && foot.scrollWidth > foot.clientWidth + 1),
     cls: el.className, foot: foot?.textContent?.trim() ?? "",
   };
@@ -233,6 +237,18 @@ try {
       ok(!s.up && s.down === s.below, `${tag}, ${view}, at the top: no fade above, one below only if there's more (${s.below})`);
       ok(s.clicks === "none/none", `${tag}, ${view}: the fades let clicks through`);
       ok(!s.sideways, `${tag}, ${view}: nothing spills sideways`);
+      if (view === "scheduled") {
+        // A task's model in the app's words, whole, in its footer; a task the app names none for shows none.
+        const m = await page.evaluate(() => {
+          const one = (id: string) => {
+            const el = document.querySelector(`#scheduled .card.task[data-task="${id}"] .tags .tag.mdl`) as HTMLElement | null;
+            return el ? { text: el.textContent, whole: el.scrollWidth <= el.clientWidth + 1, label: el.closest(".card")!.getAttribute("aria-label") } : null;
+          };
+          return { audit: one("data-audit"), notes: one("release-notes"), none: one("build-summary") };
+        });
+        ok(m.audit?.text === "Opus 5.5" && m.audit.whole && /Runs on Opus 5\.5/.test(m.audit.label || "") && m.notes?.text === "Sonnet 5.5" && m.none === null,
+          `${tag}, scheduled: a task shows the model its runs start on, whole, and says it to VoiceOver (${JSON.stringify(m)})`);
+      }
       await shot(`${view}-top`);
       if (!s.below) continue;
 
@@ -331,6 +347,7 @@ try {
     ok(onBody.card !== "none", `${tag}: pressing the card's body presses the card (${onBody.card})`);
     await send.locator(".ans .pri").click();
     await footIs(page, SEND, ".sentline");
+    await glided(page);
     let m = await measure(send);
     ok(/\bsent\b/.test(m.cls) && /\bworking\b/.test(m.cls) && m.foot.startsWith("Sent. The session is working on it") && !(await send.locator("[data-undo]").count()),
       `${tag}: a click sends it at once, with no Undo ("${m.foot}")`);
@@ -393,11 +410,15 @@ try {
       ok(body.id === p.id && body.allow === allow && Object.keys(body).length === 2 && sent.headers()["x-csm"] === "1" && sent.headers()["x-csm-key"] === DEMO_PAGE_KEY,
         `permit: ${tag}: ${allow ? "Allow" : "Deny"} POSTs {"id": "${p.id}", "allow": ${allow}} with x-csm and the page key`);
       await footIs(page, t, ".sentline");
+      await glided(page);
       const m = await measure(c), a = await askOf(c);
       const word = allow ? "Allowed" : "Denied";
       ok(/\bsent\b/.test(m.cls) && /\bworking\b/.test(m.cls) && m.foot === word && a.tag.includes("Working") && a.has && a.one
-        && (await c.locator(".detail").textContent())!.includes(allow ? "You allowed it" : "You denied it") && m.h === before.h && m.footIn && !m.spill,
-        `permit: ${tag}: the card says ${word}, in blue, Working, what you decided above what it asked (${before.h} → ${m.h})`);
+        && (await c.locator(".detail").textContent())!.includes(allow ? "You allowed it" : "You denied it") && m.footIn && !m.spill
+        // In the strip the title shares its line with the time, so a longer time ("now" with its
+        // clock) can take it to a second line: only the title may grow there.
+        && (m.h === before.h || (size.width < 300 && m.h - m.title === before.h - before.title)),
+        `permit: ${tag}: the card says ${word}, in blue, Working, what you decided above what it asked (${before.h} → ${m.h}, the title ${before.title} → ${m.title})`);
       ok(!opened.includes(sid), `permit: ${tag}: ${allow ? "allowing" : "denying"} doesn't open the session`);
       await c.scrollIntoViewIfNeeded();
       await shot(allow ? "permit-allowed" : "permit-denied");
@@ -903,6 +924,105 @@ try {
       await page.close();
     }
 
+    // Answering from a card lets the list go at once: with the pointer still on that card's button,
+    // the cards take the server's new order without waiting for the pointer to leave. A stand-in
+    // stream hands the page the demo's state; the answer goes nowhere (its request is answered here).
+    {
+      const demo = await (await fetch(`${base}/api/state`)).json();
+      const sendS = demo.sessions.find((x: any) => x.title === SEND);
+      const sayS = demo.sessions.find((x: any) => x.title === "Write the cart race regression test");
+      for (const size of SIZES) {
+        const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 2 });
+        await catchOpens(page);
+        await page.addInitScript(() => { (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; }; });
+        await page.goto(base + "/");
+        await page.waitForFunction(() => typeof (window as any).__es?.onmessage === "function");
+        const send = (st: object) => page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify(st));
+        const first = { ...demo, now: Date.now(), sessions: demo.sessions.map((x: any) => (x.sid === sendS.sid ? { ...x, canAnswer: true } : x)) };
+        await send(first);
+        await page.waitForTimeout(600);
+        const order = () => page.evaluate(() => [...document.querySelectorAll("#week .grid > .card")]
+          .filter((x) => !("leaving" in (x as HTMLElement).dataset)).map((x) => (x as HTMLElement).dataset.sid));
+        const btn = card(page, SEND).locator(".ans .a-b[data-answer]:not(.opens)").first();
+        await btn.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(300);
+        const bb = (await btn.boundingBox())!;
+        await page.mouse.move(bb.x + 8, bb.y + 8, { steps: 5 });
+        // Pointing holds the list: a new order waits.
+        const moved = { ...first, now: Date.now(), sessions: [...first.sessions.filter((x: any) => x.sid !== sayS.sid), sayS] };
+        const o0 = await order();
+        await send(moved);
+        await page.waitForTimeout(700);
+        ok((await order()).join() === o0.join(), `answered ${size.name}: pointing at a card's answer, the cards hold still`);
+        await page.route("**/api/answer/*", (r: any) => r.fulfill({ status: 204 }), { times: 1 });
+        await page.mouse.down();
+        await page.mouse.up();
+        await page.waitForTimeout(900);
+        const o = await order();
+        ok(o[o.length - 1] === sayS.sid, `answered ${size.name}: after answering from a card, the cards move with the pointer still on it (${o.indexOf(sayS.sid) + 1} of ${o.length})`);
+        await page.close();
+      }
+    }
+
+    // A question whose session the Claude app paused (its process is gone): the foot says so next to
+    // Open to answer, or under it in a narrow card, whole and inside the card, and the button's
+    // tooltip says where to answer. A stand-in stream hands the page the demo's state with the mark.
+    {
+      const demo = await (await fetch(`${base}/api/state`)).json();
+      const target = demo.sessions.find((x: any) => String(x.title).startsWith("Go through every open issue"));
+      for (const size of SIZES) {
+        const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 2 });
+        await catchOpens(page);
+        await page.addInitScript(() => { (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; }; });
+        await page.goto(base + "/");
+        await page.waitForFunction(() => typeof (window as any).__es?.onmessage === "function");
+        const send = (s: object) => page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify(s));
+        await send({ ...demo, now: Date.now(), sessions: demo.sessions.map((x: any) => x.sid === target?.sid ? { ...x, paused: true } : x) });
+        const c = card(page, "Go through every open issue");
+        await c.locator(".ans .why").waitFor();
+        const fit = await c.evaluate((el: HTMLElement) => {
+          const why = el.querySelector(".ans .why") as HTMLElement, btn = el.querySelector(".ans [data-open-sid]") as HTMLElement;
+          const r = why.getBoundingClientRect(), box = el.getBoundingClientRect();
+          return { words: why.textContent, tip: btn.title, inside: r.left >= box.left && r.right <= box.right + 0.5 && r.bottom <= box.bottom + 0.5, whole: why.scrollWidth <= why.clientWidth + 1 };
+        });
+        ok(fit.words === "Paused by the Claude app" && fit.tip === "The Claude app paused this session: open it to answer there",
+          `paused ${size.name}: the foot says the Claude app paused it, and the button's tooltip says where to answer`);
+        ok(fit.inside && fit.whole, `paused ${size.name}: the words are whole and inside the card (${JSON.stringify({ inside: fit.inside, whole: fit.whole })})`);
+        await c.screenshot({ path: join(OUT, `${size.name}-paused-card.png`) });
+        await page.close();
+      }
+    }
+
+    // sessions.db can't be used: the server says so in its state, and the page shows it in a banner
+    // at every window size, whole and inside the window; once it saves again, the banner goes.
+    // A stand-in for the stream stays connected, so the page is live (offline, its own banner shows).
+    {
+      const demo = await (await fetch(`${base}/api/state`)).json();
+      const words = "sessions.db can't be used: it's read-only.";
+      for (const size of SIZES) {
+        const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 2 });
+        await catchOpens(page);
+        await page.addInitScript(() => { (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; }; });
+        await page.goto(base + "/");
+        await page.waitForFunction(() => typeof (window as any).__es?.onmessage === "function");
+        const send = (s: object) => page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify(s));
+        await send({ ...demo, now: Date.now(), storage: words });
+        await page.waitForSelector("#banner .banner");
+        const text = (await page.locator("#banner .banner").textContent())?.replace(/\s+/g, " ").trim();
+        ok(text === `History isn't being saved. ${words} Your sessions still show here, and the monitor tries again every minute.`, `storage ${size.name}: the banner says why History isn't saved`);
+        const fit = await page.evaluate(() => {
+          const b = document.querySelector("#banner .banner") as HTMLElement, r = b.getBoundingClientRect();
+          return { inside: r.left >= 0 && r.right <= innerWidth + 0.5, whole: b.scrollWidth <= b.clientWidth + 1, sideways: document.documentElement.scrollWidth > innerWidth + 1 };
+        });
+        ok(fit.inside && fit.whole && !fit.sideways, `storage ${size.name}: the banner fits the window, nothing cut or sideways (${JSON.stringify(fit)})`);
+        await page.screenshot({ path: join(OUT, `${size.name}-storage-banner.png`) });
+        await send({ ...demo, now: Date.now() });
+        await page.waitForTimeout(150);
+        ok((await page.locator("#banner .banner").count()) === 0, `storage ${size.name}: saving again, the banner goes`);
+        await page.close();
+      }
+    }
+
     // The week at its reset: the old week drains into the new one as ONE level on one clock
     // (--ease-inertial, about 1.4 s for 74 points), in the tile and in the compact view's strip.
     // Every frame: at most one day part full, none filled above it, the figure going down with
@@ -1021,6 +1141,373 @@ try {
         ok(keyed.focused && keyed.open, `${tag}: reached from the keyboard, it still takes the focus and opens the card (${JSON.stringify(keyed)})`);
         await page.close();
       }
+      // The column stays put while the cards scroll by: with the list moved a little, the usage
+      // card beside it starts at the top of the card under it, so no thin strip of that card shows
+      // above it (it read as a line). A strip of 24 px or more is the card, partly covered.
+      for (const [tag, viewport, dpr] of [
+        ["usage card beside, a wide short window", { width: 1730, height: 510 }, 1.25],
+        ["usage card beside", { width: 1280, height: 900 }, 2],
+      ] as const) {
+        const page = await browser.newPage({ viewport, deviceScaleFactor: dpr });
+        await catchOpens(page);
+        await page.goto(base + "/");
+        await page.waitForSelector("#week .abody > .meter");
+        const seen: any[] = [];
+        for (const y of [0, 3, 5, 12, 20, 30]) {
+          await page.evaluate((v: number) => { document.getElementById("content")!.scrollTop = v; }, y);
+          await page.waitForTimeout(120);
+          await page.locator("#week .abody > .meter").click();
+          await page.waitForTimeout(500);
+          seen.push(await page.evaluate((y: number) => {
+            const u = document.getElementById("ucard")!, ur = u.getBoundingClientRect(), view = document.getElementById("content")!.getBoundingClientRect().top;
+            const strips = [...document.querySelectorAll("#week .abody .card")].map((c) => c.getBoundingClientRect())
+              .filter((r) => r.width && r.left < ur.right && r.right > ur.left && r.top < ur.top && r.bottom > ur.top).map((r) => +(ur.top - Math.max(r.top, view)).toFixed(1));
+            return { y, open: u.classList.contains("open"), strips };
+          }, y));
+          await page.mouse.move(4, viewport.height - 4);
+          await page.waitForTimeout(250);
+          await page.keyboard.press("Escape");
+          await page.waitForTimeout(150);
+        }
+        ok(seen.every((x) => x.open && x.strips.every((h: number) => h <= 0.5 || h >= 24)),
+          `${tag}: scrolled a little, no thin strip of the card under the usage card shows above it (${JSON.stringify(seen)})`);
+        await page.close();
+      }
+    }
+
+    // A week with limit resets reads on one scale, 100 + 100: the figure is the week's total (100
+    // for each reset plus the share in use), the seven segments split the ceiling, what came
+    // before the allowance in use is spent (a quieter gray), the blue line is that allowance's
+    // even pace, and the day letters go (their room stays). The card's chart runs to the ceiling
+    // with a line for each 100, a dotted step where a reset came before 100 and a tick for each
+    // reset; its headline says what a fresh reset gave you, and a row says when the resets came.
+    // In the column, the strip (560 wide), the card, the header's small version and Insights'
+    // plan; and a week without one exactly as before. The states are made up, around now.
+    {
+      const U = require("../public/usage.js");
+      const demo = await (await fetch(`${base}/api/state`)).json();
+      const T = Date.now(), H = 36e5, RES = T + 60 * H, S0 = RES - 7 * 864e5;
+      // The first allowance's readings, a climb from the week's start to `top` at `at`.
+      const climb = (from: number, at: number, top: number, floor = 0) => Array.from({ length: 8 }, (_, i) => [from + ((i + 1) / 8) * (at - from), Math.round(floor + ((i + 1) / 8) * (top - floor))]);
+      const W = (pct: number, refills: { at: number; before: number }[], samples: number[][]) => ({ pct, resets: RES, samples, refills });
+      const r1 = (ago: number, before = 100) => ({ at: T - ago * H, before });
+      const CASES: [string, any][] = [
+        ["no reset", { pct: 50, resets: RES, samples: climb(S0, T - 2 * H, 48) }], // as the server sent it before: no refills at all
+        ["no reset, empty list", W(50, [], climb(S0, T - 2 * H, 48))],
+        ["just reset", W(1, [r1(0.4)], [...climb(S0, T - 1.5 * H, 100), [T - 0.4 * H, 1]])],
+        ["mid-refill", W(12, [r1(10)], [...climb(S0, T - 11 * H, 100), [T - 10 * H, 2], [T - 6 * H, 7], [T - 2 * H, 12]])],
+        ["refill running hot", W(70, [r1(22)], [...climb(S0, T - 23 * H, 100), [T - 22 * H, 3], [T - 16 * H, 30], [T - 8 * H, 55], [T - 2 * H, 70]])],
+        ["200 reached", W(100, [r1(40)], [...climb(S0, T - 41 * H, 100), [T - 40 * H, 4], [T - 20 * H, 60], [T - 3 * H, 100]])],
+        ["reset at 96", W(12, [r1(10, 96)], [...climb(S0, T - 11 * H, 96), [T - 10 * H, 2], [T - 2 * H, 12]])],
+        ["two resets", W(18, [{ at: S0 + 40 * H, before: 100 }, r1(8)], [...climb(S0, S0 + 39 * H, 100), [S0 + 40 * H, 3], [S0 + 70 * H, 55], [T - 9 * H, 100], [T - 8 * H, 2], [T - 2 * H, 18]])],
+        // The others fall on the week's fifth day. A day gone by is 1/(14 - today) of the chart: on
+        // the week's first day none has gone by; on its second, the one gone by is the narrowest a
+        // day gets (a thirteenth, 17 px), here with the reset inside it; on its last, six have,
+        // each an eighth (27 px).
+        ["reset on day 1", { pct: 20, resets: T + 163 * H, refills: [r1(3)], samples: [...climb(T - 5 * H, T - 3.2 * H, 100), [T - 3 * H, 2], [T - H, 20]] }],
+        ["reset, second day", { pct: 30, resets: T + 134 * H, refills: [r1(14)], samples: [...climb(T - 34 * H, T - 15 * H, 100), [T - 14 * H, 3], [T - 6 * H, 18], [T - 2 * H, 30]] }],
+        ["reset, last day", { pct: 40, resets: T + 10 * H, refills: [r1(108)], samples: [...climb(T - 158 * H, T - 109 * H, 100), [T - 108 * H, 3], [T - 60 * H, 25], [T - 2 * H, 40]] }],
+      ];
+      const stateOf = (week: any) => ({ ...demo, now: T, usage: { ...demo.usage, week } });
+      // What the page should show, from the same pure functions.
+      const expect = (w: any) => {
+        const al = U.allowance(w), p = U.pace(w, T), fc = U.forecast(w, p, T);
+        // The column: the seven days, the blue line at now in today's. After a limit reset the
+        // hundreds that ended fill the week up to the last reset (spent), and the one in use the
+        // time from there to the week's reset by its share used, so it passes the line only when
+        // the allowance in use is ahead of an even pace.
+        const start = w.resets - 7 * 864e5, day = (t: number) => Math.max(0, Math.min(7, (t - start) / 864e5));
+        const ends = [start, ...(w.refills ?? []).map((r: any) => r.at), w.resets];
+        const k = Math.min(al.n, Math.floor(al.total / 100)), f = Math.min(1, (al.total - 100 * k) / 100);
+        return { al, p, fc, fig: Math.floor(al.total), seg: Math.min(6, Math.floor(day(T))), blocks: 7,
+          spentDays: al.n ? day(ends[al.n]) : 0, usedDays: al.n ? day(ends[k] + f * (ends[k + 1] - ends[k])) : (Math.min(100, al.total) / 100) * 7,
+          nowDays: day(T), ahead: w.pct > p.gone,
+          label: `This week: ${Math.floor(al.total)}% ${al.n ? `of ${al.top}% ` : ""}used${p.say ? `, ${p.say.toLowerCase()}` : ""}`,
+          lims: Array.from({ length: al.top / 100 }, (_, k) => `${100 * (k + 1)}%`).join(),
+          head: w.pct >= 100 ? "Limit reached · resets" : fc ? "Runs out around" : al.n && T - al.start < 3 * H ? `Limit reset ${U.atWords(al.start, T)}` : "",
+          resets: al.n ? `${al.n > 1 ? "Resets" : "Reset"}${w.refills.map((r: any) => U.atWords(r.at, T, al.n > 1)).join(", ")}` : "" };
+      };
+      const fresh = async (viewport: any, scale = 2) => {
+        const page = await browser.newPage({ viewport, deviceScaleFactor: scale });
+        const errors: string[] = [];
+        page.on("pageerror", (x: any) => errors.push(String(x)));
+        await catchOpens(page);
+        await page.addInitScript(() => { (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; }; });
+        await page.goto(base + "/");
+        await page.waitForFunction(() => (window as any).__es?.onmessage);
+        await page.evaluate(() => (window as any).__es.onopen?.());
+        return { page, errors, send: (s: object) => page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify(s)) };
+      };
+      const name = (s: string) => s.replace(/\W+/g, "-");
+      // The card, opened from `sel`: its headline, the chart's labels, ticks and steps, its rows,
+      // and that it fits the window with nothing cut and no row wrapping.
+      const cardOf = async (page: any, sel: string) => {
+        await page.locator(sel).click();
+        await page.waitForTimeout(450);
+        return page.evaluate(() => {
+          const c = document.getElementById("ucard")!, r = c.getBoundingClientRect();
+          const rows = [...c.querySelectorAll(".uc-row")] as HTMLElement[];
+          return { open: c.classList.contains("open"), head: c.querySelector(".uc-out .l")?.textContent ?? "", big: c.querySelector(".uc-out .t")?.textContent ?? "", fresh: !!c.querySelector(".uc-out.fresh"),
+            lims: [...c.querySelectorAll(".uc-chart svg > text.lim")].map((t) => t.textContent).join(), ticks: c.querySelectorAll("line.tick").length, steps: c.querySelectorAll("line.step").length,
+            // The lines across the chart that are dashed (only the ceiling), and the blue lines (only the allowance in use).
+            dashed: [...c.querySelectorAll(".uc-chart line")].filter((l) => l.getAttribute("x1") === "0" && l.getAttribute("y1") === l.getAttribute("y2") && l.getAttribute("stroke-dasharray")).map((l) => Number(l.getAttribute("y1"))),
+            blue: c.querySelectorAll('.uc-chart line[stroke="var(--color-text-accent)"], .uc-chart polyline[stroke="var(--color-text-accent)"]').length,
+            // Where the chart puts today's band, the day letters, the blue line's points and the dot at now.
+            geo: (() => {
+              const s = c.querySelector(".uc-chart svg") as SVGSVGElement | null;
+              if (!s) return null;
+              const b = s.querySelector("rect.today"), pl = s.querySelector('polyline[stroke="var(--color-text-accent)"]'), dot = s.querySelector('circle[r="4.5"]');
+              return { W: s.viewBox.baseVal.width, band: b ? [Number(b.getAttribute("x")), Number(b.getAttribute("width"))] : null,
+                letters: [...s.querySelectorAll(":scope > text:not(.lim)")].map((t) => Number(t.getAttribute("x"))),
+                even: pl ? pl.getAttribute("points")!.split(" ").map((q) => q.split(",").map(Number)) : null,
+                dot: dot ? [Number(dot.getAttribute("cx")), Number(dot.getAttribute("cy"))] : null };
+            })(),
+            // The marks that run through a label (every half pixel along each line and curve, the
+            // grid's lines aside), how many of them aren't cut around its letters, and that the cut
+            // follows the labels and leaves the band, the dots and the labels whole.
+            cross: (() => {
+              const s = c.querySelector(".uc-chart svg") as SVGSVGElement | null;
+              if (!s) return null;
+              const labs = [...s.querySelectorAll(":scope > text.lim")] as SVGTextElement[], boxes = labs.map((t) => t.getBBox());
+              const grid = (m: Element) => m.parentElement === s && m.tagName === "line" && m.getAttribute("y1") === m.getAttribute("y2");
+              const marks = ([...s.querySelectorAll("path[stroke], line, polyline")] as SVGGeometryElement[]).filter((m) => !m.closest("mask, clipPath") && !grid(m));
+              const through = marks.filter((m) => { const n = m.getTotalLength(); for (let l = 0; l <= n; l += 0.5) { const q = m.getPointAtLength(l); if (boxes.some((b) => q.x >= b.x && q.x <= b.x + b.width && q.y >= b.y && q.y <= b.y + b.height)) return true; } return false; });
+              const key = (t: Element) => [t.textContent, t.getAttribute("x"), t.getAttribute("y")].join();
+              return { through: through.length, uncut: through.filter((m) => !m.closest('[mask="url(#uc-lab)"]')).length,
+                same: [...s.querySelectorAll("mask#uc-lab text")].map(key).join("|") === labs.map(key).join("|") && labs.length > 0,
+                whole: !s.querySelector('[mask] rect.today, [mask] circle, [mask] text'),
+                // The forecast's dot in one group with its dashed line, the fade on that group: a fade
+                // of its own would let the line's end show through the dot, brighter.
+                fade: (() => { const d = s.querySelector('circle[r="3.5"]'), g = d?.parentElement; return !d ? "none" : !d.hasAttribute("opacity") && g?.tagName === "g" && g.hasAttribute("opacity") && !!g.querySelector('line[stroke-dasharray="3 3"]') ? "together" : "apart"; })() };
+            })(),
+            resets: (c.querySelector(".uc-resets")?.textContent ?? "").replace(/\s+/g, " ").trim(),
+            inside: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth, uncut: c.scrollHeight <= c.clientHeight + 1,
+            rowsFit: rows.every((x) => x.getBoundingClientRect().height <= 21 && [...x.children].every((k) => { const r = document.createRange(); r.selectNodeContents(k); return (k as HTMLElement).scrollWidth <= (k as HTMLElement).clientWidth + 1 && new Set([...r.getClientRects()].map((q) => Math.round(q.top))).size <= 1; })), h: Math.round(r.height) };
+        });
+      };
+      const tidy = (s: string) => s.replace(/[  ]/g, " ").replace(/\s+/g, "");
+      for (const [tag, week] of CASES) {
+        const e = expect(week), refilled = e.al.n > 0;
+        // The column, at a desktop size.
+        {
+          const { page, errors, send } = await fresh({ width: 1280, height: 900 });
+          await send(stateOf(week));
+          await page.waitForSelector("#week .meter:not([hidden])");
+          await page.waitForTimeout(1700); // the first fill in, done
+          const m = await page.evaluate(() => {
+            const el = document.querySelector("#week .meter")!, mr = el.getBoundingClientRect();
+            const segs = [...el.querySelectorAll(".m-seg")];
+            const pr = document.createRange(); pr.selectNodeContents(el.querySelector(".m-pct")!); const tr = pr.getBoundingClientRect();
+            const boxes = [".m-lbl", ".m-pct", ".m-week", ".m-say", ".m-reset", ".m-five"].map((s) => el.querySelector(s)?.getBoundingClientRect()).filter(Boolean) as DOMRect[];
+            return { fig: Number(el.querySelector(".m-pct")!.textContent!.replace(/\D/g, "")), label: el.getAttribute("aria-label"), max: el.getAttribute("aria-valuemax"), cls: el.className,
+              letters: [...el.querySelectorAll(".m-dl")].map((d) => getComputedStyle(d).visibility === "visible" && !!d.textContent).filter(Boolean).length,
+              dlWidth: Math.round((el.querySelector(".m-dl") as HTMLElement).getBoundingClientRect().width), spent: el.querySelectorAll(".m-seg u").length,
+              blue: segs.findIndex((s) => s.querySelector(".m-now")), blocks: segs.length, words: (el.querySelector(".m-reset")?.textContent ?? ""),
+              // In days, from the drawn heights: the spent gray, and the whole fill (spent, fill and the part ahead).
+              spentDays: segs.reduce((a, s) => a + (s.querySelector("u")?.getBoundingClientRect().height ?? 0) / s.getBoundingClientRect().height, 0),
+              usedDays: segs.reduce((a, s) => a + [...s.querySelectorAll("u, b, i")].reduce((h, x) => h + x.getBoundingClientRect().height, 0) / s.getBoundingClientRect().height, 0),
+              over: el.querySelectorAll(".m-seg i").length,
+              inside: tr.left >= mr.left - 0.5 && tr.right <= mr.right + 0.5, apart: boxes.every((b, i) => i === 0 || b.top >= boxes[i - 1].bottom - 0.5) && boxes.at(-1)!.bottom <= mr.bottom + 0.5 };
+          });
+          ok(m.fig === e.fig && m.label === e.label && m.max === String(e.al.top) && m.cls.includes("refilled") === refilled,
+            `limit reset, ${tag}, column: the figure is the week's total, ${e.fig}% (of ${e.al.top}), and it says so (${JSON.stringify([m.fig, m.label, m.max])})`);
+          ok(m.blocks === 7 && m.letters === 7 && m.dlWidth === 9 && (m.spent > 0) === refilled && m.blue === e.seg,
+            `limit reset, ${tag}, column: the seven days with their letters, the blue line in today's (${e.seg})${refilled ? ", the used-up hundreds in gray" : ", nothing spent"} (${JSON.stringify({ blocks: m.blocks, letters: m.letters, dl: m.dlWidth, spent: m.spent, blue: m.blue })})`);
+          const near = (a: number, b: number) => Math.abs(a - b) <= 0.06; // a day is about 35 screen pixels here
+          ok(near(m.spentDays, e.spentDays) && near(m.usedDays, e.usedDays) && (m.usedDays > e.nowDays + 0.06 ? e.ahead : true) && (m.over > 0) === ["fast", "hot"].includes(e.p.key),
+            `limit reset, ${tag}, column: ${refilled ? "the gray ends at the last reset's time, the hundred in use fills its stretch to the week's reset by its share used, " : ""}the fill past the line only when ahead of an even pace, in amber only when fast or hot (${JSON.stringify({ spent: [m.spentDays.toFixed(2), e.spentDays.toFixed(2)], used: [m.usedDays.toFixed(2), e.usedDays.toFixed(2)], now: e.nowDays.toFixed(2), ahead: e.ahead, over: m.over, key: e.p.key })})`);
+          ok(m.inside && m.apart && (e.fc ? m.words.startsWith("Out ") : m.words.startsWith("Resets ")) && !errors.length,
+            `limit reset, ${tag}, column: the figure inside it, its lines in order with nothing overlapping, ${e.fc ? "when it runs out" : "the reset"} under the pace (${JSON.stringify([m.inside, m.apart, m.words, errors])})`);
+          await page.locator("#week .meter").screenshot({ path: join(OUT, `reset-${name(tag)}-column.png`) });
+          const c = await cardOf(page, "#week .meter");
+          ok(c.open && c.head.startsWith(e.head || "\u0000") === !!e.head && (e.head ? true : !c.head) && c.lims === e.lims && c.ticks === e.al.n && c.steps === (week.refills ?? []).filter((r: any) => r.before < 100).length
+            && tidy(c.resets) === tidy(e.resets) && (!c.fresh || c.big === `Up to ${e.al.top}% this week`),
+            `limit reset, ${tag}, card: ${e.head ? `"${e.head}"` : "no headline"}, the chart to ${e.al.top}% with ${e.lims}, ${e.al.n} reset ticks${e.resets ? `, "${e.resets}"` : ""} (${JSON.stringify(c)})`);
+          ok(c.dashed.length === 1 && c.dashed[0] === 0 && c.blue === 1,
+            `limit reset, ${tag}, card: one dashed line, the ceiling, and one blue line, the allowance in use's (no even line for one that ended) (${JSON.stringify({ dashed: c.dashed, blue: c.blue })})`);
+          if (refilled) {
+            const x = c.cross!, early = tag === "reset on day 1" || tag === "reset, second day";
+            ok(x.uncut === 0 && x.same && x.whole && x.fade !== "apart" && (!early || x.through > 0),
+              `limit reset, ${tag}, card: ${early ? "the marks that run through a label after a reset this early" : "any mark that runs through a label"} cut around its letters, the band, the dots and the labels whole, and the forecast's line and dot fading as one (${JSON.stringify(x)})`);
+            // The days gone by at half the width of today and the days ahead, and the blue line still
+            // even in time: bent only where the days change width, and at now where an even pace is.
+            const g = c.geo!, DY = 864e5, start = week.resets - 7 * DY, td = Math.min(6, Math.floor((T - start) / DY)), u = g.W / (td + 2 * (7 - td));
+            const X = (at: number) => { const f = Math.max(0, Math.min(7, (at - start) / DY)); return Math.min(g.W, (f <= td ? f : 2 * f - td) * u); };
+            const Yc = (v: number) => 66 - (Math.min(e.al.top, Math.max(0, v)) / e.al.top) * 66;
+            const near = (a: number, b: number, tol = 0.11) => Math.abs(a - b) <= tol;
+            const ev = g.even ?? [], cut = start + td * DY, want = Yc(100 * e.al.n + e.p.gone);
+            const yAt = (x: number) => { for (let i = 1; i < ev.length; i++) if (x <= ev[i][0] || i === ev.length - 1) return ev[i - 1][1] + ((x - ev[i - 1][0]) / (ev[i][0] - ev[i - 1][0] || 1)) * (ev[i][1] - ev[i - 1][1]); return NaN; };
+            ok(!!g.band && near(g.band[0], td * u) && near(g.band[1], 2 * u) && g.letters.length === 7 && g.letters.every((x, d) => near(x, X(start + (d + 0.5) * DY))),
+              `limit reset, ${tag}, card: today (day ${td + 1}) and each day ahead twice as wide as a day gone by, each letter in the middle of its day (${JSON.stringify({ band: g.band, letters: g.letters, u })})`);
+            ok(ev.length === (e.al.start < cut ? 3 : 2) && near(ev[0][0], X(e.al.start)) && (ev.length === 2 || near(ev[1][0], td * u)) && near(ev.at(-1)![0], g.W)
+              && !!g.dot && g.dot[0] >= td * u - 0.1 && g.dot[0] <= (td + 2) * u + 0.1 && near(yAt(g.dot[0]), want, 0.25),
+              `limit reset, ${tag}, card: the blue line from the reset to the week's end, bent only where the days change width, and at now where an even pace is (${JSON.stringify({ even: ev, dot: g.dot, want })})`);
+          }
+          ok(c.inside && c.uncut && c.rowsFit, `limit reset, ${tag}, card: inside the window, nothing cut, no row wrapping (${c.h} px, ${JSON.stringify({ inside: c.inside, uncut: c.uncut, rowsFit: c.rowsFit, resets: c.resets })})`);
+          await page.locator("#ucard").screenshot({ path: join(OUT, `reset-${name(tag)}-card.png`) });
+          // The header's small version, in another view: the total, its bar filled to total/ceiling.
+          await page.mouse.move(4, 890);
+          await page.keyboard.press("Escape");
+          await page.evaluate(() => (document.querySelector('[data-view="history"]') as HTMLElement).click());
+          await page.waitForSelector("#usage:not([hidden])");
+          await page.waitForTimeout(500);
+          const u = await page.evaluate(() => { const b = document.querySelector("#usage .u-bar")!, i = b.querySelector("i")!; return { pct: document.querySelector("#usage .u-pct")!.textContent, max: b.getAttribute("aria-valuemax"), fill: i.getBoundingClientRect().width / b.getBoundingClientRect().width }; });
+          ok(u.pct === `${e.fig}%` && u.max === String(e.al.top) && Math.abs(u.fill - Math.min(1, e.al.total / e.al.top)) < 0.03,
+            `limit reset, ${tag}, header: ${e.fig}%, the bar ${Math.round((e.al.total / e.al.top) * 100)}% full (${JSON.stringify(u)})`);
+          await page.close();
+        }
+        // The strip, 560 wide.
+        {
+          const { page, errors, send } = await fresh({ width: 560, height: 900 });
+          await send(stateOf(week));
+          await page.waitForSelector("#week .wstrip:not([hidden])");
+          await page.waitForTimeout(400);
+          const s = await page.evaluate(() => {
+            const el = document.querySelector("#week .wstrip")!, r = el.getBoundingClientRect();
+            const [f, d, w] = [".ws-fig", ".ws-days", ".ws-say"].map((q) => el.querySelector(q)!.getBoundingClientRect());
+            return { fig: Number(el.querySelector(".ws-fig")!.textContent!.replace(/\D/g, "")), letters: [...el.querySelectorAll(".ws-dl")].filter((d) => getComputedStyle(d).visibility === "visible" && !!d.textContent).length,
+              dl: Math.round(el.querySelector(".ws-dl")!.getBoundingClientRect().height), spent: el.querySelectorAll(".ws-seg u").length, blocks: el.querySelectorAll(".ws-seg").length, blue: [...el.querySelectorAll(".ws-seg")].findIndex((x) => x.querySelector(".ws-now")),
+              // In days, from the drawn widths, as the column's heights.
+              spentDays: [...el.querySelectorAll(".ws-seg")].reduce((a, x) => a + (x.querySelector("u")?.getBoundingClientRect().width ?? 0) / x.getBoundingClientRect().width, 0),
+              usedDays: [...el.querySelectorAll(".ws-seg")].reduce((a, x) => a + [...x.querySelectorAll("u, b, i")].reduce((h, y) => h + y.getBoundingClientRect().width, 0) / x.getBoundingClientRect().width, 0),
+              apart: f.right <= d.left && d.right <= w.left, inside: r.left >= 0 && r.right <= innerWidth && w.right <= r.right + 0.5, h: Math.round(r.height) };
+          });
+          ok(s.fig === e.fig && s.blocks === 7 && s.letters === 7 && s.dl === 10 && (s.spent > 0) === refilled && s.blue === e.seg && s.apart && s.inside && !errors.length,
+            `limit reset, ${tag}, strip at 560: ${e.fig}%, the seven days with their letters, the blue line in today's (${e.seg})${refilled ? ", spent in gray" : ""}, figure, days and words side by side inside it (${JSON.stringify(s)})`);
+          const nearS = (a: number, b: number) => Math.abs(a - b) <= 0.12; // a day is about 15 screen pixels here
+          ok(nearS(s.spentDays, e.spentDays) && nearS(s.usedDays, e.usedDays),
+            `limit reset, ${tag}, strip at 560: the gray and the fill reach the same days as in the column (${JSON.stringify({ spent: [s.spentDays.toFixed(2), e.spentDays.toFixed(2)], used: [s.usedDays.toFixed(2), e.usedDays.toFixed(2)] })})`);
+          await page.locator("#week .wstrip").screenshot({ path: join(OUT, `reset-${name(tag)}-strip.png`) });
+          if (tag === "200 reached") {
+            await page.screenshot({ path: join(OUT, "frame-reset-strip-560-200.png") });
+            await cardOf(page, "#week .wstrip");
+            await page.screenshot({ path: join(OUT, "frame-reset-strip-560-200-card.png") });
+          }
+          await page.close();
+        }
+      }
+      // A wide, short window: 1730 × 400 at 125%, five cards a row, the column beside
+      // Active and the usage card opened from it, mid-refill and with two resets (the tallest card).
+      for (const tag of ["mid-refill", "refill running hot", "two resets"]) {
+        const week = CASES.find(([t]) => t === tag)![1];
+        const { page, send } = await fresh({ width: 1730, height: 400 }, 1.25);
+        await send(stateOf(week));
+        await page.waitForSelector("#week .meter:not([hidden])");
+        await page.waitForTimeout(1700);
+        const c = await cardOf(page, "#week .meter");
+        if (tag === "two resets") {
+          // The longest two resets can read, whatever the hour: each row still on one line.
+          const widest = await page.evaluate(() => {
+            const v = document.querySelector("#ucard .uc-resets .v") as HTMLElement, row = v.parentElement!, k = row.querySelector(".k") as HTMLElement;
+            const one = (el: HTMLElement) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map((q) => Math.round(q.top))).size <= 1; };
+            const was = v.textContent;
+            const bad = ["Wed 10 PM, today 10 AM", "Wed 12 PM, today 12 PM", "Wed 11 PM, Thu 11 PM", "Mon 10 PM, today 11 AM", "Sat 10 AM, today 10 PM"].filter((t) => { v.textContent = t; return !(one(v) && one(k) && row.getBoundingClientRect().height <= 21); });
+            v.textContent = was;
+            return bad;
+          });
+          ok(!widest.length, `limit reset, the wide short window, two resets: the resets' row stays on one line at any hour (${JSON.stringify(widest)})`);
+        }
+        ok(c.open && c.inside && c.uncut && c.rowsFit, `limit reset, wide short window, ${tag}: the card fits 400 px, nothing cut (${c.h} px, ${JSON.stringify({ inside: c.inside, uncut: c.uncut, rowsFit: c.rowsFit, resets: c.resets })})`);
+        await page.screenshot({ path: join(OUT, `frame-reset-wide-short-${name(tag)}.png`) });
+        await page.close();
+      }
+      // On one page, in a wide short window: a plain week, a limit reset, a second one, then the next week.
+      // The seven days and the blue line in today's all along; the week with resets drains into the
+      // next one at its reset like any week.
+      {
+        const { page, errors, send } = await fresh({ width: 1730, height: 400 }, 1.25);
+        const steps: [string, any, number, number, number][] = [ // tag, week, now, blocks, blue line's block
+          ["a plain week", { pct: 61, resets: RES, samples: [] }, T, 7, Math.floor((T - S0) / 864e5)],
+          ["a limit reset", { pct: 12, resets: RES, refills: [r1(10)], samples: [] }, T, 7, Math.floor((T - S0) / 864e5)],
+          ["a second reset", { pct: 5, resets: RES, refills: [r1(30), r1(2)], samples: [] }, T, 7, Math.floor((T - S0) / 864e5)],
+          ["the next week", { pct: 1, resets: RES + 7 * 864e5, samples: [] }, RES + H, 7, 0],
+        ];
+        for (const [i, [tag, week, at, blocks, blue]] of steps.entries()) {
+          await send({ ...stateOf(week), now: at });
+          await page.waitForTimeout(60);
+          const m = await page.evaluate(() => {
+            const el = document.querySelector("#week .meter")!, segs = [...el.querySelectorAll(".m-seg")];
+            const s = document.querySelector("#week .wstrip");
+            return { blocks: segs.length, strip: s ? s.querySelectorAll(".ws-seg").length : -1, blue: segs.findIndex((x) => x.querySelector(".m-now")),
+              fig: Number(el.querySelector(".m-pct")!.textContent!.replace(/\D/g, "")), letters: [...el.querySelectorAll(".m-dl")].filter((d) => getComputedStyle(d).visibility === "visible" && !!d.textContent).length,
+              fades: document.querySelector("#week .m-week")!.getAnimations().length, drain: !!document.querySelector(".week-roll-now") || el.classList.contains("rolling") };
+          });
+          const al = U.allowance(week), next = i === steps.length - 1;
+          ok(m.blocks === blocks && m.strip === blocks && m.letters === 7 && (next || m.blue === blue) && m.drain === next && !m.fades && !errors.length,
+            `limit reset, one page, ${tag}: the seven days in the column and the strip with their letters, ${next ? "draining into the new week" : `the blue line in today's (${blue}), ${Math.floor(al.total)}%`} (${JSON.stringify({ ...m, errors })})`);
+          await page.waitForTimeout(next ? 2000 : 400);
+        }
+        const last = await page.evaluate(() => [...document.querySelectorAll("#week .meter .m-seg")].findIndex((x) => x.querySelector(".m-now")));
+        ok(last === 0 && !errors.length, `limit reset, one page: once landed, the new week's blue line is in its first day (${last})`);
+        await page.close();
+      }
+      // Insights: Plan used is the week's total, and the plan chart's scale grows to 300 with a
+      // grid line for each 100; with no reset it keeps 50% and 100%.
+      for (const [tag, two] of [["two resets", true], ["no reset", false]] as const) {
+        const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+        const errors: string[] = [];
+        page.on("pageerror", (x: any) => errors.push(String(x)));
+        await catchOpens(page);
+        await page.route("**/api/insights**", async (r: any) => {
+          const res = await r.fetch(), j = await res.json(), N = j.now;
+          if (two) j.plan = { ...j.plan, pct: 18, resets: N + 60 * H, refills: [{ at: N - 68 * H, before: 100 }, { at: N - 8 * H, before: 100 }],
+            samples: [[N - 100 * H, 30], [N - 69 * H, 100], [N - 68 * H, 3], [N - 9 * H, 100], [N - 8 * H, 2], [N - 2 * H, 18]] };
+          r.fulfill({ response: res, body: JSON.stringify(j) });
+        });
+        await page.goto(base + "/");
+        await page.waitForSelector("#week .card");
+        await page.evaluate(() => (document.querySelector('[data-view="insights"]') as HTMLElement).click());
+        await page.waitForSelector("#in-plan svg");
+        await page.waitForTimeout(1500);
+        const g = await page.evaluate(() => {
+          const t = [...document.querySelectorAll("#in-tiles .tile")].find((x) => x.querySelector(".l")!.textContent === "Plan used")!;
+          return { fig: t.querySelector(".figure")!.textContent, grid: [...document.querySelectorAll("#in-plan svg > text:not(.now)")].map((x) => x.textContent).filter((x) => x!.endsWith("%")).join(), now: document.querySelector("#in-plan text.now")?.textContent };
+        });
+        const want = two ? { fig: "218%", grid: "100%,200%,300%" } : { grid: "50%,100%" };
+        ok((!two || (g.fig === want.fig && g.now === "218%")) && g.grid === want.grid && !errors.length, `limit reset, Insights, ${tag}: Plan used ${two ? "218%, the week's total" : "as before"}, the scale's lines ${want.grid} (${JSON.stringify(g)})`);
+        await page.locator("#in-plan").screenshot({ path: join(OUT, `reset-insights-plan-${name(tag)}.png`) });
+        await page.close();
+      }
+
+      // Using credits: the week is full and the plan's credits are paying (the server says so in usage.credits; made-up amounts).
+      // The column, the compact strip and the card say it, in the main text color and not the limit's red, with nothing cut.
+      {
+        const full = W(100, [], climb(S0, T - 2 * H, 100)), credits = { spent: 12.4, limit: 40, cur: "$", resets: "Feb 1", at: T };
+        for (const [tag, viewport, sel] of [["wide short window", { width: 1730, height: 400 }, "#week .meter"], ["column", { width: 1280, height: 900 }, "#week .meter"], ["strip", { width: 560, height: 900 }, "#week .wstrip"]] as [string, any, string][]) {
+          const { page, errors, send } = await fresh(viewport, 1);
+          await send({ ...demo, now: T, usage: { ...demo.usage, week: full, credits } });
+          await page.waitForSelector(`${sel}:not([hidden])`);
+          await page.waitForTimeout(1700);
+          const g = await page.evaluate((q: string) => {
+            const el = document.querySelector(q) as HTMLElement, r = el.getBoundingClientRect(), say = el.querySelector(".m-say, .ws-pace") as HTMLElement;
+            const words = (el.textContent ?? "").replace(/\s+/g, " ").replace(/[\u00a0\u202f]/g, " ");
+            return { words, label: el.getAttribute("aria-label"), cls: el.className, red: getComputedStyle(say).color === getComputedStyle(document.documentElement).getPropertyValue("--color-text-red").trim(),
+              sayColor: getComputedStyle(say).color, primary: getComputedStyle(document.body).color,
+              cut: [...el.querySelectorAll("*")].filter((c) => (c as HTMLElement).scrollWidth > (c as HTMLElement).clientWidth + 1 && getComputedStyle(c).overflow !== "visible").length,
+              inside: [...el.children].every((c) => { const b = c.getBoundingClientRect(); return b.left >= r.left - 0.5 && b.right <= r.right + 0.5 && b.bottom <= r.bottom + 0.5; }),
+              fits: r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth };
+          }, sel);
+          ok(g.words.includes("Using credits") && g.words.includes("$12.40 of $40") && !g.words.includes("Limit reached") && g.cls.includes("credits") && !!g.label?.includes("using credits, $12.40 of $40 spent"),
+            `credits, ${tag}: "Using credits" and "$12.40 of $40" in place of "Limit reached", said to a screen reader too (${JSON.stringify([g.words, g.label])})`);
+          ok(g.sayColor === g.primary && g.cut === 0 && g.inside && g.fits && !errors.length,
+            `credits, ${tag}: the words in the main text color, nothing cut, everything inside and in the window (${JSON.stringify({ say: g.sayColor, primary: g.primary, cut: g.cut, inside: g.inside, fits: g.fits, errors })})`);
+          await page.locator(sel).screenshot({ path: join(OUT, `credits-${name(tag)}.png`) });
+          const c = await cardOf(page, sel);
+          const card = await page.evaluate(() => (document.getElementById("ucard")!.textContent ?? "").replace(/\s+/g, " ").replace(/[\u00a0\u202f]/g, " "));
+          ok(c.open && card.includes("Using credits · spent") && card.includes("$12.40 of $40") && card.includes("Credits reset Feb 1") && !card.includes("Limit reached") && c.inside && c.uncut,
+            `credits, ${tag}, card: spent of the limit, when they reset and when the week does, inside the window and whole (${JSON.stringify({ open: c.open, inside: c.inside, uncut: c.uncut, card: card.slice(0, 160) })})`);
+          await page.locator("#ucard").screenshot({ path: join(OUT, `credits-${name(tag)}-card.png`) });
+          await page.close();
+        }
+        // Without credits (none read, or the limit spent) it is the limit reached, as before.
+        const { page, errors, send } = await fresh({ width: 1280, height: 900 }, 1);
+        await send({ ...demo, now: T, usage: { ...demo.usage, week: full } });
+        await page.waitForSelector("#week .meter:not([hidden])");
+        const plain = await page.evaluate(() => ({ words: document.querySelector("#week .meter")!.textContent!.replace(/\s+/g, " "), cls: document.querySelector("#week .meter")!.className, credit: !!document.querySelector("#week .m-credit") }));
+        ok(plain.words.includes("Limit reached") && !plain.words.includes("Using credits") && !plain.cls.includes("credits") && !plain.credit && !errors.length,
+          `credits, none read: the column says "Limit reached" in red, as before (${JSON.stringify(plain)})`);
+        await page.close();
+      }
     }
 
     // In the app: no toggle in the page; the toolbar's is told, and drives it.
@@ -1124,8 +1611,9 @@ try {
           `${name}: a solid cloud in the ${wide ? "state tag" : "time"}, in its ink (${JSON.stringify(g.mark)})`);
         if (wide) ok(g.tag === (want.needs ? "Needs you" : want.title.startsWith("Upgrade") ? "Working" : "Done"), `${name}: its state's words before the cloud (${g.tag})`);
         ok(g.detail === want.words, `${name}: the cache's words under the title (${g.detail})`);
-        // Its time: how long it has waited on you, or when the cache saw it change.
-        ok(want.needs ? /^\d+m$/.test(g.ago) : want.title.startsWith("Upgrade") ? /^updated \d+m ago$/.test(g.ago) : /^\d+m ago$/.test(g.ago), `${name}: its time says ${g.ago}`);
+        // Its time: how long it has waited on you, or when the cache saw it change ("updated",
+        // which the strip leaves to its cloud).
+        ok(want.needs ? /^\d+m$/.test(g.ago) : want.title.startsWith("Upgrade") && size.width >= 300 ? /^updated \d+m ago$/.test(g.ago) : /^\d+m ago$/.test(g.ago), `${name}: its time says ${g.ago}`);
         ok(g.none && g.gap, `${name}: no pin, answers, pencil, mic or Allow; the pin's place kept`);
         ok(g.inside && !g.sideways, `${name}: everything inside the card, nothing sideways`);
         if (wide) ok(Math.abs(g.height - ref.h) < 1, `${name}: a local card's height (${g.height}, ${ref.h})`);
@@ -1209,13 +1697,407 @@ try {
       const g = await cloudOf(c);
       const name = `cloud, ${size.name}, working with no draft PR`;
       ok(g.detail === "", `${name}: nothing under the title (${JSON.stringify(g.detail)})`);
-      ok(/^updated \d+m ago$/.test(g.ago) && !!g.mark, `${name}: its time and its cloud as before (${g.ago})`);
+      ok((size.width >= 300 ? /^updated \d+m ago$/ : /^\d+m ago$/).test(g.ago) && !!g.mark, `${name}: its time and its cloud as before (${g.ago})`);
       ok(g.inside && !g.sideways, `${name}: everything inside the card, nothing sideways`);
       if (size.width >= 640) ok(Math.abs(g.height - h) < 1, `${name}: a local card's height (${g.height}, ${h})`);
       if (size.width >= 300) ok(g.parts.length === 3 && /^Synced /.test(g.parts.at(-1).text), `${name}: its foot as before (${JSON.stringify(g.parts.map((p: any) => p.text))})`);
       await c.screenshot({ path: join(OUT, `${size.name}-cloud-no-pr.png`) });
       await page.close();
     }
+  }
+
+  // While Last 7 Days glides, the page keeps the row in view still itself (holdView): only with the
+  // list scrolled, and it lets go at the glide's end, on a wheel, on a key that scrolls (not on
+  // another key), when something else moves the list, and on another view. How the row stays
+  // put in the system's WebKit, the app's engine, is test/scroll-anchor.swift's. New made-up
+  // sessions come into Active through a stand-in for the stream, with the pointer off the list.
+  {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 420 }, deviceScaleFactor: 2 });
+    await catchOpens(page);
+    await page.addInitScript(() => { (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; }; });
+    await page.goto(base + "/");
+    await page.waitForFunction(() => (window as any).__es?.onmessage);
+    await page.evaluate(() => (window as any).__es.onopen?.());
+    const st = (await (await fetch(`${base}/api/state`)).json()) as any;
+    const send = (s: object) => page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify({ ...s, now: Date.now() }));
+    await send(st);
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(800);
+    const working = st.sessions.find((x: any) => x.status === "working");
+    let n = 0;
+    const arrive = () => send({ ...st, sessions: [...[1, 2, 3, 4, 5, 6].map(() => ({ ...working, sid: `00000000-0000-4000-8000-0000000ab${String(++n).padStart(3, "0")}`, title: `Made-up new session ${n}`, first: Date.now(), since: Date.now(), last: Date.now() })), ...st.sessions] });
+    const back = async () => { await send(st); await page.waitForTimeout(1300); };
+    const anchor = () => page.evaluate(() => (document.querySelector(".content") as HTMLElement).style.overflowAnchor);
+    const list = (y?: number) => page.evaluate((y?: number) => { const c = document.querySelector(".content") as HTMLElement; if (y !== undefined) c.scrollTop = y; return Math.round(c.scrollTop); }, y);
+    const nearEnd = () => page.evaluate(() => { const c = document.querySelector(".content") as HTMLElement; return Math.max(1, c.scrollHeight - c.clientHeight - 150); });
+    const rowAt = (sid?: string) => page.evaluate((sid?: string) => {
+      const c = document.querySelector(".content")!, b = c.getBoundingClientRect();
+      const r = sid ? document.querySelector(`#week [data-sid="${sid}"]`) : [...document.querySelectorAll("#week .hrow[data-sid]")].find((x) => { const q = x.getBoundingClientRect(); return q.bottom > b.top + 4 && q.top < b.bottom - 4; });
+      return r ? { sid: (r as HTMLElement).dataset.sid!, y: Math.round(r.getBoundingClientRect().top - b.top) } : null;
+    }, sid);
+    // At the very top it doesn't hold: new cards push the list down, as without the glide.
+    await list(0);
+    await arrive();
+    await page.waitForTimeout(100);
+    ok((await anchor()) === "", `hold while gliding: none with the list at its top`);
+    await page.waitForTimeout(1300);
+    await back();
+    // Scrolled into the rows: held while the cards glide, the row where it was, let go at the end.
+    // And the list's top edge on every frame: a card or row crossing it shows as far as it's under,
+    // one wholly in view shows whole. Each one's view timeline reads where the layout lays its box
+    // out (its corner), not where the translate draws it, so the edge goes by hand for the glide
+    // (scrollEdge); before that, every card sat under the edge and the list went dark or out.
+    await list(await nearEnd());
+    await page.waitForTimeout(300);
+    const r0 = await rowAt();
+    await page.evaluate(() => {
+      const w = window as any, c = document.querySelector(".content")!;
+      w.__edge = { worst: 0, frames: 0, glided: false, on: true };
+      const look = () => {
+        const e = w.__edge;
+        e.frames++;
+        e.glided ||= document.getElementById("week")!.classList.contains("is-animated");
+        const b = c.getBoundingClientRect();
+        for (const el of document.querySelectorAll<HTMLElement>("#week .card[data-sid], #week .hrow[data-sid], #week .group-head")) {
+          if (el.closest("[data-leaving]")) continue;
+          const r = el.getBoundingClientRect();
+          if (r.height < 4 || r.bottom <= b.top + 1 || r.top >= b.bottom - 1) continue;
+          const cs = getComputedStyle(el), f = /opacity[(]([0-9.]+)[)]/.exec(cs.filter), k = /inset[(]([0-9.]+)(px|%)/.exec(cs.clipPath);
+          const under = Math.max(0, b.top - r.top), want = Math.max(0, 1 - under / r.height / 0.7);
+          const o = f ? +f[1] : 1, cut = k ? (k[2] === "%" ? (+k[1] / 100) * r.height : +k[1]) : 0;
+          e.worst = Math.max(e.worst, Math.abs(o - want), el.matches(".group-head") ? 0 : Math.abs(cut - under) / r.height);
+        }
+        if (e.on) requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    await arrive();
+    await page.waitForTimeout(100);
+    const mid = await anchor(), r1 = await rowAt(r0?.sid);
+    await page.screenshot({ path: join(OUT, "week-mid-glide-scrolled.png") });
+    await page.waitForTimeout(1300);
+    const end = await anchor(), r2 = await rowAt(r0?.sid);
+    const edge = await page.evaluate(() => { const e = (window as any).__edge; e.on = false; return { worst: +e.worst.toFixed(2), frames: e.frames, glided: e.glided }; });
+    await page.screenshot({ path: join(OUT, "week-after-glide-scrolled.png") });
+    ok(!!r0 && mid === "none" && !!r1 && Math.abs(r1.y - r0.y) <= 2 && end === "" && !!r2 && Math.abs(r2.y - r0.y) <= 2,
+      `hold while gliding: scrolled, the row in view stays put while the cards glide and after, and the page lets go at the end (${JSON.stringify({ r0, mid, r1, end, r2 })})`);
+    ok(edge.glided && edge.frames > 20 && edge.worst <= 0.15,
+      `top edge while gliding: scrolled, what crosses the top shows as far as it's under and the rest whole, on every frame and after (${JSON.stringify(edge)})`);
+    await back();
+    // A wheel lets go at once.
+    await list(await nearEnd());
+    await arrive();
+    await page.waitForTimeout(100);
+    const w0 = await anchor();
+    await page.mouse.wheel(0, 40);
+    await page.waitForTimeout(30);
+    const w1 = await anchor();
+    ok(w0 === "none" && w1 === "", `hold while gliding: a wheel lets go ("${w0}" → "${w1}")`);
+    await page.waitForTimeout(1300);
+    await back();
+    // A key that scrolls lets go; another key doesn't.
+    await list(await nearEnd());
+    await arrive();
+    await page.waitForTimeout(100);
+    const k0 = await anchor();
+    await page.keyboard.press("Shift");
+    const k1 = await anchor();
+    await page.keyboard.press("PageDown");
+    const k2 = await anchor();
+    ok(k0 === "none" && k1 === "none" && k2 === "", `hold while gliding: Shift keeps it, Page Down lets go ("${k0}", "${k1}", "${k2}")`);
+    await page.waitForTimeout(1300);
+    await back();
+    // Something else moves the list (the scroll bar): the page lets go and doesn't pull it back.
+    // What the page itself writes to the list's scroll is logged from then on: only the step of
+    // 1 px and back that makes WebKit choose what to follow again (WebKit's own anchor may move
+    // the list after that, as it does without the glide).
+    await list(await nearEnd());
+    await arrive();
+    await page.waitForTimeout(100);
+    const s0 = await anchor();
+    await page.evaluate(() => {
+      const c = document.querySelector(".content") as HTMLElement, d = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
+      c.scrollTop -= 200;
+      const w: number[][] = ((window as any).__writes = []);
+      Object.defineProperty(c, "scrollTop", { configurable: true, get() { return d.get!.call(this); }, set(v) { w.push([d.get!.call(this), v]); d.set!.call(this, v); } });
+    });
+    await page.waitForTimeout(60);
+    const s1 = await anchor();
+    await page.waitForTimeout(1300);
+    const writes = await page.evaluate(() => { delete (document.querySelector(".content") as any).scrollTop; return (window as any).__writes as number[][]; });
+    ok(s0 === "none" && s1 === "" && writes.every(([from, to]) => Math.abs(to - from) <= 1.5),
+      `hold while gliding: a move of the list it didn't make wins, and the page doesn't pull it back ("${s0}" → "${s1}", the page's writes ${JSON.stringify(writes.map(([f, t]) => [Math.round(f), Math.round(t)]))})`);
+    await back();
+    // Another view lets go.
+    await list(await nearEnd());
+    await arrive();
+    await page.waitForTimeout(100);
+    const v0 = await anchor();
+    await page.click('[data-view="history"]');
+    await page.waitForTimeout(60);
+    const v1 = await anchor();
+    ok(v0 === "none" && v1 === "", `hold while gliding: All Sessions lets go ("${v0}" → "${v1}")`);
+    await page.close();
+  }
+
+  // While Last 7 Days glides, a card or a row stays whole: the layout took the parts of a card
+  // drawn again for new ones and hid them until halfway through the glide (an empty card), and
+  // the needs-you dot of a card that turned to need you drew nothing until the glide was over.
+  // On every frame: each card or row that shows has its title showing, and the card that turned
+  // to need you has its dot. Four cases, with the pointer off the list: a card turns to need you
+  // while another working card's line changes; a working card's own update 100 ms into another's
+  // glide; two new cards arrive; a row becomes a card.
+  {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+    await catchOpens(page);
+    await page.addInitScript(() => { (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; }; });
+    await page.goto(base + "/");
+    await page.waitForFunction(() => (window as any).__es?.onmessage);
+    await page.evaluate(() => (window as any).__es.onopen?.());
+    const st = (await (await fetch(`${base}/api/state`)).json()) as any;
+    const send = (s: object) => page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify({ ...s, now: Date.now() }));
+    await send(st);
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(900);
+    const W = st.sessions.filter((x: any) => x.status === "working" && !String(x.sid).startsWith("cloud:"));
+    const asking = (s: any) => ({ ...s, status: "asks", needsYou: true, last: Date.now(), since: Date.now() });
+    const watch = (dotOf = "") => page.evaluate((dotOf: string) => {
+      const seen = (x: Element, stop: Element) => { let o = 1; for (let e: Element | null = x; e && e !== stop.parentElement; e = e.parentElement) o *= parseFloat(getComputedStyle(e).opacity); return o; };
+      const bad: string[] = []; (window as any).__bad = bad; const t0 = performance.now();
+      const tick = () => {
+        for (const c of document.querySelectorAll("#week .card[data-sid], #week .hrow[data-sid]")) {
+          if (seen(c, c) < 0.6) continue;
+          const sid = (c as HTMLElement).dataset.sid!, t = c.querySelector(".title, .htitle"), ms = Math.round(performance.now() - t0);
+          if (t && seen(t, c) < 0.5) bad.push(`${ms} ms: ${c.classList[0]} …${sid.slice(-4)} empty`);
+          if (sid === dotOf && c.classList.contains("asks")) { const d = c.querySelector(".top .pdot"); if (!d || seen(d, c) < 0.5 || getComputedStyle(d, "::before").display === "inline") bad.push(`${ms} ms: no dot`); }
+        }
+        if (performance.now() - t0 < 700) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }, dotOf);
+    const whole = async (name: string) => {
+      await page.waitForTimeout(800);
+      const bad = await page.evaluate(() => (window as any).__bad as string[]);
+      ok(bad.length === 0, `glide: ${name}, every card and row stays whole on every frame (${bad.length} frames off${bad.length ? `: ${bad.slice(0, 4).join("; ")}` : ""})`);
+      await send(st);
+      await page.waitForTimeout(1200);
+    };
+    await watch(W[1].sid);
+    await send({ ...st, sessions: st.sessions.map((x: any) => (x.sid === W[1].sid ? asking(x) : x.sid === W[0].sid ? { ...x, last: Date.now(), detail: "Running the build" } : x)) });
+    await whole("a card turns to need you, its dot showing from the first frame, while another's line changes");
+    await watch();
+    await send({ ...st, sessions: st.sessions.map((x: any) => (x.sid === W[1].sid ? asking(x) : x)) });
+    await page.waitForTimeout(100);
+    await send({ ...st, sessions: st.sessions.map((x: any) => (x.sid === W[1].sid ? asking(x) : x.sid === W[0].sid ? { ...x, last: Date.now(), detail: "Running the build" } : x)) });
+    await whole("a working card's own update 100 ms into another's glide");
+    await watch();
+    await send({ ...st, sessions: [1, 2].map((k) => ({ ...W[0], sid: `00000000-0000-4000-8000-0000000ae00${k}`, title: `Made-up arrival ${k}`, first: Date.now(), since: Date.now(), last: Date.now() })).concat(st.sessions) });
+    await whole("two new cards arrive");
+    const rowSid = await page.evaluate(() => (document.querySelector("#week .hrow[data-sid]") as HTMLElement | null)?.dataset.sid);
+    await watch();
+    await send({ ...st, sessions: st.sessions.map((x: any) => (x.sid === rowSid ? { ...x, status: "working", needsYou: false, last: Date.now(), since: Date.now() } : x)) });
+    await whole("a row becomes a card");
+    // A card that turns amber as it moves changes its colors at once, text and background
+    // together: on every frame its title reads at 4.5:1 at least (the layout faded the background
+    // while the text had turned, and dark text sat on blue).
+    {
+      const asker = W[1].sid;
+      await page.evaluate((sid: string) => {
+        const lum = (c: string) => { const m = c.match(/[\d.]+/g)!.map(Number); const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(m[0]) + 0.7152 * f(m[1]) + 0.0722 * f(m[2]); };
+        const out: number[] = []; (window as any).__contrast = out; const t0 = performance.now();
+        const tick = () => {
+          const c = document.querySelector(`#week .card[data-sid="${sid}"]`) as HTMLElement | null;
+          const t = c?.querySelector(".title");
+          if (c && t && c.classList.contains("asks")) { const a = lum(getComputedStyle(t).color), b = lum(getComputedStyle(c).backgroundColor); out.push((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)); }
+          if (performance.now() - t0 < 700) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }, asker);
+      await send({ ...st, sessions: st.sessions.map((x: any) => (x.sid === asker ? asking(x) : x)) });
+      await page.waitForTimeout(800);
+      const cs = await page.evaluate(() => (window as any).__contrast as number[]);
+      ok(cs.length > 5 && Math.min(...cs) >= 4.5, `glide: a card turning amber as it moves reads at 4.5:1 or more on every frame (lowest ${cs.length ? Math.min(...cs).toFixed(1) : "none"} over ${cs.length} frames)`);
+      await send(st);
+      await page.waitForTimeout(1200);
+    }
+    // In a grid of several columns, a new card pushes the last card of a row to the start of the
+    // next: it fades out as it sets off and back in where it lands, and every card ends in full view.
+    {
+      await page.evaluate(() => {
+        const low = new Map<string, number>(); (window as any).__low = low; const t0 = performance.now();
+        const tick = () => {
+          for (const c of document.querySelectorAll("#week .grid > .card[data-sid]")) { const o = parseFloat(getComputedStyle(c).opacity), sid = (c as HTMLElement).dataset.sid!; low.set(sid, Math.min(low.get(sid) ?? 1, o)); }
+          if (performance.now() - t0 < 700) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      const cols = await page.evaluate(() => new Set([...document.querySelectorAll("#week .grid > .card")].map((c) => Math.round(c.getBoundingClientRect().left))).size);
+      await send({ ...st, sessions: [{ ...W[0], sid: "00000000-0000-4000-8000-0000000ae009", title: "Made-up arrival 9", first: Date.now(), since: Date.now(), last: Date.now() }, ...st.sessions] });
+      await page.waitForTimeout(900);
+      const r = await page.evaluate(() => {
+        const low = (window as any).__low as Map<string, number>;
+        const dipped = [...low].filter(([sid, o]) => o < 0.3 && !sid.endsWith("ae009")).length;
+        const end = [...document.querySelectorAll("#week .grid > .card[data-sid]")].filter((c) => !("leaving" in (c as HTMLElement).dataset)).map((c) => parseFloat(getComputedStyle(c).opacity));
+        return { dipped, allIn: end.every((o) => o > 0.99), n: end.length };
+      });
+      ok(cols >= 3 && r.dipped >= 1 && r.allIn, `glide: in a grid of ${cols} columns, a card pushed to the next row fades while it crosses (${r.dipped}), and all ${r.n} end in full view`);
+      await send(st);
+      await page.waitForTimeout(1200);
+    }
+    ok(!!rowSid && W.length >= 2, `glide: the demo has a row and two working sessions for these cases`);
+    await page.close();
+  }
+
+  // A card that turns amber where it is, or back (the list held by the pointer), reads on every
+  // frame: the design system's .ink-flip turns its tint at once with its words. Over the tint's
+  // fade, dark words sat on blue, and gray ones (the time, the detail) on half-way amber.
+  {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+    await catchOpens(page);
+    await page.addInitScript(() => { (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; }; });
+    await page.goto(base + "/");
+    await page.waitForFunction(() => (window as any).__es?.onmessage);
+    await page.evaluate(() => (window as any).__es.onopen?.());
+    const st = (await (await fetch(`${base}/api/state`)).json()) as any;
+    const send = (s: object) => page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify({ ...s, now: Date.now() }));
+    await send(st);
+    await page.waitForTimeout(900);
+    const w = st.sessions.find((x: any) => x.status === "working" && !String(x.sid).startsWith("cloud:"));
+    const c = page.locator(`#week .card[data-sid="${w.sid}"]`);
+    await c.scrollIntoViewIfNeeded();
+    // The pointer on another card: the list holds its order, so this one changes where it is, and
+    // it isn't under the pointer (a hovered card takes its hover color at once).
+    const cb = (await page.locator(`#week .card:not([data-sid="${w.sid}"])`).first().boundingBox())!;
+    await page.mouse.move(cb.x + 40, cb.y + 40, { steps: 4 });
+    await page.waitForTimeout(300);
+    const lowest = async (change: object, name: string) => {
+      await page.evaluate((sid: string) => {
+        const lum = (s: string) => { const m = s.match(/[\d.]+/g)!.map(Number); const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(m[0]) + 0.7152 * f(m[1]) + 0.0722 * f(m[2]); };
+        const ratio = (a: string, b: string) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+        const out: [number, string][] = []; (window as any).__ink = out; const t0 = performance.now();
+        const tick = () => {
+          const card = document.querySelector(`#week .card[data-sid="${sid}"]`) as HTMLElement | null;
+          if (card) {
+            const bg = getComputedStyle(card).backgroundColor;
+            for (const el of card.querySelectorAll(".title, .detail, .top .tag > span, .time .ago")) {
+              if (!(el as HTMLElement).innerText?.trim()) continue;
+              out.push([ratio(getComputedStyle(el).color, bg), `${Math.round(performance.now() - t0)} ms ${el.className || el.tagName}`]);
+            }
+          }
+          if (performance.now() - t0 < 600) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }, w.sid);
+      await send(change);
+      await page.waitForTimeout(700);
+      const r = await page.evaluate(() => { const o = (window as any).__ink as [number, string][]; const m = o.reduce((a, b) => (b[0] < a[0] ? b : a), [99, ""] as [number, string]); return { n: o.length, low: +m[0].toFixed(1), where: m[1] }; });
+      ok(r.n > 20 && r.low >= 4.5, `ink: a card turning ${name} where it is reads at 4.5:1 or more, all its words on every frame (lowest ${r.low} at ${r.where}, ${r.n} readings)`);
+    };
+    const asking = { ...st, sessions: st.sessions.map((x: any) => (x.sid === w.sid ? { ...x, status: "asks", needsYou: true, ask: "Made-up question?", last: Date.now(), since: Date.now() } : x)) };
+    await lowest(asking, "amber");
+    await lowest({ ...st, sessions: st.sessions.map((x: any) => (x.sid === w.sid ? { ...x, last: Date.now(), since: Date.now() } : x)) }, "back from amber");
+    await page.close();
+  }
+
+  // The alert sound and its spoken note follow the server's "needs you": an answer sent again
+  // after one that didn't go turned the alert's key back while the session waited on nothing,
+  // and the alert played. In the app (a stand-in for its bridge), through the stand-in stream.
+  {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+    await catchOpens(page);
+    await page.addInitScript(() => {
+      (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; };
+      (window as any).__sent = [];
+      (window as any).webkit = { messageHandlers: { strip: { postMessage: (m: any) => (window as any).__sent.push(JSON.parse(JSON.stringify(m))) } } };
+    });
+    await page.goto(base + "/?embed");
+    await page.waitForFunction(() => (window as any).__es?.onmessage);
+    await page.evaluate(() => (window as any).__es.onopen?.());
+    const st = (await (await fetch(`${base}/api/state`)).json()) as any;
+    const send = (s: object) => page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify({ ...s, now: Date.now() }));
+    const alerts = () => page.evaluate(() => (window as any).__sent.splice(0).filter((m: any) => m.alert).map((m: any) => m.announce));
+    const s0 = st.sessions.find((x: any) => x.status === "working" && !String(x.sid).startsWith("cloud:"));
+    const asks = (extra: object) => ({ ...st, sessions: st.sessions.map((x: any) => (x.sid === s0.sid ? { ...x, status: "asks", ask: "Made-up question?", since: 1, ...extra } : x)) });
+    await send(st);
+    await page.waitForTimeout(300);
+    await alerts();
+    await send(asks({ needsYou: true }));
+    const a1 = await alerts();
+    await send(asks({ needsYou: true, reply: { state: "failed", text: "Yes" } }));
+    const a2 = await alerts();
+    await send(asks({ needsYou: false, reply: { state: "pending", text: "Yes" } }));
+    const a3 = await alerts();
+    ok(a1.length === 1 && a2.length === 1 && a3.length === 0, `alert: a question alerts, an answer that didn't go alerts again, and sending it again alerts nothing (${JSON.stringify([a1.length, a2.length, a3.length])})`);
+    await page.close();
+  }
+  // All Sessions: "Show more" shows a session once, even when it moved up between two pages.
+  {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+    await catchOpens(page);
+    await page.addInitScript(() => { (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; }; });
+    const rows = ((await (await fetch(`${base}/api/history?limit=5&offset=0`)).json()) as any).sessions.slice(0, 5);
+    await page.route("**/api/history**", (r: any) => {
+      const off = Number(new URL(r.request().url()).searchParams.get("offset") || 0);
+      return r.fulfill({ json: { total: 5, sessions: off === 0 ? rows.slice(0, 3) : rows.slice(2, 5) } });
+    });
+    await page.goto(base + "/");
+    await page.waitForFunction(() => (window as any).__es?.onmessage);
+    await page.evaluate(() => (window as any).__es.onopen?.());
+    const st = (await (await fetch(`${base}/api/state`)).json()) as any;
+    await page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify({ ...st, now: Date.now() }));
+    await page.evaluate(() => (window as any).csm.setView("history"));
+    await page.locator("#history [data-more]").click();
+    await page.waitForTimeout(500);
+    const shown = await page.evaluate(() => [...document.querySelectorAll("#history [data-sid]")].map((x) => (x as HTMLElement).dataset.sid));
+    ok(rows.length === 5 && shown.length === 5 && new Set(shown).size === 5, `All Sessions: Show more skips a session already shown (${shown.length} rows, ${new Set(shown).size} different)`);
+    await page.close();
+  }
+
+  // The permission mode's tag shows only on a card whose mode isn't the usual one: the one most
+  // sessions of the last 24 hours use, and on a tie the one that was usual stays usual, so the
+  // tags don't come and go as sessions do. Made-up modes for the demo's recent sessions, through
+  // the stand-in stream: Ask leads by one, then a tie (one in Plan), then Bypass leads, then the
+  // tie again. Every card's tag is checked against the usual mode each time.
+  {
+    const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2 });
+    await catchOpens(page);
+    await page.addInitScript(() => { (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; }; });
+    await page.goto(base + "/");
+    await page.waitForFunction(() => (window as any).__es?.onmessage);
+    await page.evaluate(() => (window as any).__es.onopen?.());
+    const st = (await (await fetch(`${base}/api/state`)).json()) as any;
+    const send = (s: object) => page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify({ ...s, now: Date.now() }));
+    const recent = st.sessions.filter((s: any) => s.kind !== "task" && !String(s.sid).startsWith("cloud:") && Date.now() - s.last < 20 * 3600e3);
+    const k = Math.floor((recent.length - 1) / 2);
+    // The page counts the last 24 hours. Sessions between 20 and 26 hours old carry no mode here, so
+    // a demo session near that line, whose side of it depends on the hour the test runs, can't break
+    // the tie.
+    const near = (s: any) => !recent.includes(s) && Date.now() - s.last < 26 * 3600e3;
+    const withModes = (pick: (i: number) => string) => {
+      const pm = new Map(recent.map((s: any, i: number) => [s.sid, pick(i)]));
+      return { ...st, sessions: st.sessions.map((s: any) => (pm.has(s.sid) ? { ...s, pm: pm.get(s.sid) } : near(s) ? { ...s, pm: undefined } : s)) };
+    };
+    // Ask k + 1 and Bypass k; Ask k, Plan 1 and Bypass k; Ask k − 1 and Bypass k + 2. With an even
+    // count, the last one accepts edits.
+    const extra = (i: number) => i > 2 * k;
+    const askLeads = withModes((i) => (extra(i) ? "acceptEdits" : i <= k ? "default" : "bypassPermissions"));
+    const tie = withModes((i) => (extra(i) ? "acceptEdits" : i < k ? "default" : i === k ? "plan" : "bypassPermissions"));
+    const bypassLeads = withModes((i) => (extra(i) ? "acceptEdits" : i < k - 1 ? "default" : "bypassPermissions"));
+    const WORD: Record<string, string> = { default: "Ask", acceptEdits: "Edits", plan: "Plan", auto: "Auto", bypassPermissions: "Bypass", dontAsk: "No asks" };
+    const tagsAgree = async (state: any, usual: string) => {
+      const pm = new Map(state.sessions.filter((s: any) => s.kind !== "task" && !String(s.sid).startsWith("cloud:")).map((s: any) => [s.sid, s.pm]));
+      const cards = await page.evaluate(() => [...document.querySelectorAll("#week .card[data-sid]")].map((c) => [(c as HTMLElement).dataset.sid, c.querySelector(".pmode")?.textContent ?? ""]));
+      const wrong = cards.filter(([sid, tag]) => { const m = pm.get(sid) as string | undefined; return (m && m !== usual ? WORD[m] : "") !== tag; });
+      return { cards: cards.length, wrong };
+    };
+    const counts = (s: any) => JSON.stringify(Object.entries(recent.reduce((n: any, r: any) => { const m = s.sessions.find((x: any) => x.sid === r.sid).pm; n[m] = (n[m] || 0) + 1; return n; }, {})));
+    for (const [name, state, usual] of [["Ask leads", askLeads, "default"], ["a tie after Ask led", tie, "default"], ["Bypass leads", bypassLeads, "bypassPermissions"], ["the tie again, after Bypass led", tie, "bypassPermissions"]] as const) {
+      await send(state);
+      await page.waitForTimeout(700);
+      const r = await tagsAgree(state, usual);
+      ok(k >= 2 && r.cards > 0 && r.wrong.length === 0, `permission mode: ${name} (${counts(state)}), the usual mode is ${WORD[usual]} and every card agrees (${r.cards} cards, wrong ${JSON.stringify(r.wrong)})`);
+    }
+    await page.close();
   }
 
   // The rest changes the demo's sessions for good, so it runs once, in the app's window and
@@ -1412,6 +2294,49 @@ try {
     await settle(page);
     const end = await at();
     ok(end.top + end.h <= end.body + 1, `past Active, it goes with it (${end.top + end.h} ≤ ${end.body})`);
+    // A redraw while another view shows (a state, a resize) measured the tile with no box, so its
+    // place came to that view's scroll, and back in Last 7 Days the tile sat that much lower.
+    const content = (y: number) => page.evaluate((y: number) => document.getElementById("content")!.scrollTo({ top: y }), y);
+    await content(0);
+    await settle(page);
+    for (const v of ["history", "insights"]) {
+      await page.evaluate((v: string) => (window as any).csm.setView(v), v);
+      await page.waitForTimeout(v === "history" ? 1200 : 600);
+      await content(150);
+      await page.waitForTimeout(200);
+      const away = await page.evaluate(() => Math.round(document.getElementById("content")!.scrollTop));
+      await page.evaluate(() => dispatchEvent(new Event("resize")));
+      await page.waitForTimeout(300);
+      await page.evaluate(() => (window as any).csm.setView("week"));
+      await settle(page);
+      const back = await at();
+      await content(Math.min(room, 200));
+      await settle(page);
+      const down = await at();
+      ok(away >= 100 && back.top === start.top && down.top === start.top && down.scrolled > 0,
+        `back from ${v} (redrawn there with it scrolled ${away} px), the usage tile is where it started (${start.top} → ${back.top}, scrolled ${down.scrolled}: ${down.top})`);
+      await content(0);
+      await settle(page);
+    }
+    // The update notice above the list moves Active down and back: the tile goes with it, and stays
+    // there while the cards scroll by.
+    await page.evaluate(() => (window as any).csm.updateAvailable("9.9.9"));
+    await page.waitForTimeout(300);
+    const row = () => page.evaluate(() => {
+      const c = document.getElementById("content")!;
+      return Math.round(document.querySelector("#week .abody .grid > .card")!.getBoundingClientRect().top - c.getBoundingClientRect().top);
+    });
+    const shown = await at(), shownRow = await row();
+    await content(40);
+    await settle(page);
+    const shownDown = await at();
+    await content(0);
+    await page.locator("#banner [data-later]").click();
+    await page.waitForTimeout(300);
+    const gone = await at(), goneRow = await row();
+    ok(shown.top > start.top && shown.top === shownRow && shownDown.top === shown.top && gone.top === start.top && goneRow === start.top,
+      `with the update notice, the usage tile starts on the first row (${shown.top}, row ${shownRow}) and stays there scrolled (${shownDown.top}); without it, back at ${gone.top}`);
+    await page.evaluate(() => { try { localStorage.removeItem("csm-update-dismissed"); } catch {} });
     await page.close();
   }
 
@@ -1605,12 +2530,16 @@ try {
       const hb = (await card(page, SAY).boundingBox())!;
       await page.mouse.move(hb.x + 30, hb.y + 30, { steps: 5 }); // a real move: the page in the app ignores a pointer that doesn't move
       const o0 = await order();
+      // The demo's own stream can send its state meanwhile, in the real order, which undid the one
+      // handed over here before it was read (about 1 run in 12): it waits until then.
       await page.evaluate((sid: string) => {
         const w = window as any, st = JSON.parse(w.__last);
+        w.__realOnMessage = w.__es.onmessage;
+        w.__es.onmessage = () => {};
         const i = st.sessions.findIndex((x: any) => x.sid === sid);
         const [m] = st.sessions.splice(i, 1);
         st.sessions.push(m);
-        w.__es.onmessage({ data: JSON.stringify(st) });
+        w.__realOnMessage({ data: JSON.stringify(st) });
       }, held);
       await page.waitForTimeout(700);
       ok((await order()).join() === o0.join(), `${tag}: with the pointer on a card, the cards hold still when the order changes`);
@@ -1629,6 +2558,7 @@ try {
       else await page.waitForTimeout(1300);
       const o2 = await order();
       ok(o2[o2.length - 1] === held, `${tag}: off the cards, they go where they belong (${o2.indexOf(held) + 1} of ${o2.length})`);
+      await page.evaluate(() => { const w = window as any; w.__es.onmessage = w.__realOnMessage; });
       // Back to the real order: while the cards glide, nothing in a card's top line or foot moves
       // inside its card. The layout motion holds each element where it was and lets loose icons
       // and words flow, so a loose one after an element used to slide under the model.
@@ -2148,9 +3078,69 @@ try {
     ok((await D.locator('[data-dict="retry"]').count()) === 0 && (await D.locator('[data-dict="cancel"]').innerText()) === "Close", `${tag}: only Close on a session that moved on`);
     await fits("the moved-on note");
     await shot("12-moved-on");
-    await D.locator('[data-dict="cancel"]').click();
-    await closed("Close on the moved-on note");
-    await said();
+    // The note only says why nothing went, so it doesn't hold the list: pointing at it holds it, as
+    // pointing at its card does, and off the list its card goes where it now belongs (its session
+    // works now) with the note on it. Then back, as the turn it moved on to ends.
+    {
+      const where = () => page.evaluate((sid: string) => ([...document.querySelectorAll("#week .grid > .card")] as HTMLElement[])
+        .filter((x) => !("leaving" in x.dataset)).findIndex((x) => x.dataset.sid === sid), sid);
+      // The turn it moved on to: working (last in Active), back to asking, or asking with a made-up
+      // question that came in meanwhile (first in Active).
+      const restate = (how: "working" | "asks" | "newer") => page.evaluate(({ sid, how }) => {
+        const w = window as any, st = JSON.parse(w.__last);
+        const i = st.sessions.findIndex((x: any) => x.sid === sid);
+        st.sessions[i].since += 60_000; // the turn it moved on to, as above
+        if (how === "newer") st.sessions.unshift({ ...st.sessions[i], sid: "00000000-0000-4000-8000-00000000c0de", title: "A made-up question that just came in", since: Date.now(), last: Date.now() });
+        if (how === "working") { const [m] = st.sessions.splice(i, 1); st.sessions.push({ ...m, status: "working", needsYou: false }); }
+        w.__es.onmessage({ data: JSON.stringify(st) });
+      }, { sid, how });
+      const i0 = await where();
+      await D.locator(".d-words").hover();
+      await restate("working");
+      await page.waitForTimeout(900);
+      const i1 = await where();
+      ok(i1 === i0, `${tag}: pointing at the moved-on note holds the list, as pointing at its card does (${i0 + 1} → ${i1 + 1})`);
+      await page.mouse.move(4, 4, { steps: 3 });
+      await page.waitForTimeout(1100);
+      const i2 = await where(), g2 = await geo();
+      ok(i2 !== i0 && !!g2 && g2.open && g2.side && g2.flush, `${tag}: off the list, the moved-on note lets it go: its card goes where it belongs, the note on it (${i0 + 1} → ${i2 + 1}, side ${g2?.side}, flush ${g2?.flush})`);
+      await restate("asks");
+      await page.waitForTimeout(1100);
+      const i3 = await where(), g3 = await geo();
+      ok(i3 === i0 && !!g3 && g3.open && g3.side && g3.flush, `${tag}: back in its place, the note still on its card (${i0 + 1} → ${i3 + 1}, side ${g3?.side}, flush ${g3?.flush})`);
+      // Close with the pointer still on it: the list lets go at once, without the pointer moving.
+      const close = D.locator('[data-dict="cancel"]');
+      await close.hover();
+      await restate("newer");
+      await page.waitForTimeout(900);
+      const i4 = await where();
+      ok(i4 === i0, `${tag}: pointing at the note's Close holds the list too (${i0 + 1} → ${i4 + 1})`);
+      await close.click();
+      await closed("Close on the moved-on note");
+      await page.waitForTimeout(700);
+      const i5 = await where();
+      ok(i5 === i0 + 1, `${tag}: Close lets the list go with the pointer still where Close was: the question that came in meanwhile goes first (${i0 + 1} → ${i5 + 1})`);
+      await restate("asks");
+      await page.waitForTimeout(900);
+      await said();
+      // The pointer already off the list when the session moves on (as you speak, say): the note
+      // lets the list go by itself, and its card goes where it belongs with the note on it.
+      await mic.click();
+      await app({ sid, state: "listening", text: "Too late for this turn", level: 0.1, lang: "es-MX" });
+      await page.mouse.move(4, 4, { steps: 3 });
+      await page.waitForTimeout(500);
+      await restate("working");
+      await page.waitForTimeout(1100);
+      const i6 = await where(), g6 = await geo();
+      ok((await phase()) === "error" && i6 !== i0 && !!g6 && g6.open && g6.side && g6.flush, `${tag}: with the pointer already away, the moved-on note lets the list go by itself, the note on its card (${await phase()}, ${i0 + 1} → ${i6 + 1}, side ${g6?.side}, flush ${g6?.flush})`);
+      await c.evaluate((el: HTMLElement) => el.scrollIntoView({ block: "center" }));
+      await shot("13-moved-on-let-go"); // the card where it went, its note on it
+      await restate("asks");
+      await page.waitForTimeout(1100);
+      await D.locator('[data-dict="cancel"]').click();
+      await closed("Close on the note after the list let go");
+      await said();
+    }
     // Another card's mic takes over: this composer goes.
     await mic.click();
     const other = card(page, SEND).locator("[data-mic]");
@@ -2169,6 +3159,36 @@ try {
     await page.evaluate(() => (window as any).csm.setView("week"));
     await settle(page);
     ok(!(await content(page)).sideways, `${tag}: nothing spills sideways`);
+    // Another card's pencil while this one listens: the app is told to stop, and the drawer opens
+    // there (the mic kept listening, with nothing on screen, for up to a minute).
+    {
+      const otherPen = page.locator(`#week .card:not([data-sid="${sid}"]) [data-type]`).first();
+      if (await otherPen.count()) {
+        await mic.click();
+        await app({ sid, state: "listening", text: "Half a thought", level: 0.3 });
+        await said();
+        await otherPen.scrollIntoViewIfNeeded();
+        await otherPen.click();
+        await page.waitForTimeout(250);
+        const told = await said(), at = await page.evaluate(() => document.getElementById("dict")?.className ?? "");
+        ok(JSON.stringify(told) === JSON.stringify([{ cmd: "cancel" }]) && /\btyped\b/.test(at), `${tag}: another card's pencil while this one listens tells the app to stop and opens there (${JSON.stringify(told)})`);
+        await page.keyboard.press("Escape");
+        await D.waitFor({ state: "detached", timeout: 2000 }).catch(() => {});
+        await c.scrollIntoViewIfNeeded();
+      } else console.log(`skip ${tag}: no second card with a pencil at this size`);
+    }
+    // A filter that hides the card being answered closes its drawer: hidden, Return would still
+    // have sent the words. The demo's dictation card isn't pinned.
+    await c.locator("[data-type]").click();
+    await page.waitForTimeout(250);
+    await page.keyboard.type("Not now");
+    await page.evaluate(() => (window as any).csm.pinnedOnly(true));
+    await page.waitForTimeout(300);
+    const hiddenDict = await page.evaluate((sid: string) => ({ drawer: !!document.getElementById("dict"), card: !!document.querySelector(`#week .card[data-sid="${sid}"]`) }), sid);
+    ok(!hiddenDict.drawer, `${tag}: the Pinned filter hiding the card closes its drawer (${JSON.stringify(hiddenDict)})`);
+    await page.evaluate(() => (window as any).csm.pinnedOnly(false));
+    await page.waitForTimeout(1400); // two glides, one after the other: out, then back
+    await c.scrollIntoViewIfNeeded();
     // The pencil: the same drawer, at its text box, to write the answer instead.
     {
       const pen = c.locator("[data-type]");
@@ -2246,6 +3266,28 @@ try {
       ok(!again.includes("Old words"), `${tag}: a retry starts empty (${again})`);
       await app({ sid, state: "canceled" });
       await D.waitFor({ state: "detached", timeout: 2000 }).catch(() => {});
+      // While an answer is on its way the pencil waits (it would open the words again to send,
+      // though they had gone); a send that didn't go leaves the words to fix.
+      {
+        await pen.click();
+        await page.waitForTimeout(250);
+        await page.keyboard.type("Hold on");
+        let release = () => {};
+        await page.route(`**/api/answer/${sid}`, (r: any) => new Promise<void>((done) => { release = () => { r.fulfill({ status: 409 }).catch(() => {}); done(); }; }));
+        await page.keyboard.press("Enter");
+        await page.waitForTimeout(150);
+        await pen.click({ timeout: 1000 }).catch(() => {});
+        await page.waitForTimeout(150);
+        const mid = await page.evaluate(() => { const d = document.getElementById("dict"); return { open: !!d, cls: d?.className ?? "" }; });
+        release();
+        await page.waitForTimeout(300);
+        const after = await page.evaluate(() => { const d = document.getElementById("dict"); return { open: !!d, note: d?.querySelector(".d-say.note")?.textContent ?? "", text: (d?.querySelector("textarea") as HTMLTextAreaElement | null)?.value ?? "" }; });
+        ok(mid.open && /\bsending\b/.test(mid.cls) && after.open && after.text === "Hold on" && !!after.note,
+          `${tag}: while it sends, the pencil waits; a send that didn't go leaves the words (${JSON.stringify({ mid, after })})`);
+        await page.unroute(`**/api/answer/${sid}`);
+        await page.keyboard.press("Escape");
+        await D.waitFor({ state: "detached", timeout: 2000 }).catch(() => {});
+      }
       // Written and sent with Return: the words go as an answer, on one line.
       await pen.click();
       await page.waitForTimeout(250);
@@ -2261,6 +3303,86 @@ try {
       await D.waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
       ok(!(await D.count()), `${tag}: sent, the drawer goes`);
       await page.unroute(`**/api/answer/${sid}`);
+    }
+    await page.close();
+  }
+
+  // The pencil and the mic stay at the card's edge, where every card has them, at every width
+  // down to the strip's narrowest. In a question's foot the second answer gives way first and
+  // goes once no letter of it fits (an empty button would still send it), then the first is
+  // cut: nothing past the edge, no answer under them, no second answer without a letter, and
+  // every question keeps its first answer. Where there's room, the second answers still show.
+  {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+    await catchOpens(page);
+    await page.addInitScript(() => { (window as any).webkit = { messageHandlers: { dictate: { postMessage: () => {} } } }; });
+    await page.goto(base + "/?embed");
+    await page.waitForSelector("#week .card .ans .say-b");
+    for (const width of [1280, 600, 300, 280, 250, 245, 200, 171]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.waitForTimeout(300);
+      const r = await page.evaluate(() => {
+        const g = document.createElement("canvas").getContext("2d")!;
+        const letter = (w: HTMLElement) => { const cs = getComputedStyle(w); g.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; return g.measureText([...w.textContent!.trim()][0] ?? "").width; };
+        const out = { n: 0, ans: 0, two: 0, secs: 0, off: [] as string[], under: [] as string[], empty: [] as string[], noFirst: [] as string[] };
+        for (const c of document.querySelectorAll("#content .card")) {
+          const s = c.querySelector(":scope > * > .say-b") as HTMLElement | null;
+          if (!s?.getClientRects().length) continue;
+          out.n++;
+          const t = (c.querySelector(".title")?.textContent ?? "").trim().slice(0, 24);
+          const cr = c.getBoundingClientRect(), sr = s.getBoundingClientRect();
+          const off = sr.right - (cr.right - parseFloat(getComputedStyle(c).paddingRight));
+          if (Math.abs(off) > 0.5) out.off.push(`${t} ${off.toFixed(1)}`);
+          const foot = s.parentElement!;
+          for (const b of foot.querySelectorAll(":scope > .a-b")) if (b.getClientRects().length && b.getBoundingClientRect().right > sr.left + 0.5) out.under.push(t);
+          if (!foot.matches(".ans")) continue;
+          out.ans++;
+          const pri = foot.querySelector(":scope > .pri > span:not(.oi)") as HTMLElement | null;
+          if (!pri?.getClientRects().length || pri.clientWidth < 4) out.noFirst.push(t);
+          const sec = foot.querySelector(":scope > .sec > span:not(.oi)") as HTMLElement | null;
+          if (sec) out.two++;
+          if (!sec?.getClientRects().length) continue;
+          out.secs++;
+          if (sec.scrollWidth > sec.clientWidth + 0.5 && sec.clientWidth + 0.5 < letter(sec)) out.empty.push(t);
+        }
+        return out;
+      });
+      ok(r.ans >= 3 && !r.off.length && !r.under.length && !r.empty.length && !r.noFirst.length && r.two >= 3 && (width < 600 || r.secs === r.two),
+        `pencil and mic at ${width} pt: at the card's edge on all ${r.n} cards, no answer under them, no second answer without a letter, every question keeps its first, second answers shown ${r.secs} of ${r.two} (${JSON.stringify({ off: r.off, under: r.under, empty: r.empty, noFirst: r.noFirst })})`);
+      if (width === 245 || width === 171) await page.screenshot({ path: join(OUT, `strip-${width}-pencil-mic.png`) });
+      // Under 640 the card's color says its state: no dot before the title, which starts at
+      // the card's padding like everything under it.
+      if (width < 640) {
+        const d = await page.evaluate(() => {
+          const out = { n: 0, dot: [] as string[], inset: [] as string[] };
+          for (const c of document.querySelectorAll("#content .card")) {
+            out.n++;
+            const t = (c.querySelector(".title")?.textContent ?? "").trim().slice(0, 24);
+            const b = getComputedStyle(c, "::before");
+            if (b.content !== "none" && b.display !== "none") out.dot.push(t);
+            const left = c.getBoundingClientRect().left + parseFloat(getComputedStyle(c).paddingLeft);
+            const off = c.querySelector(":scope > .title")!.getBoundingClientRect().left - left;
+            if (Math.abs(off) > 0.5) out.inset.push(`${t} ${off.toFixed(1)}`);
+          }
+          return out;
+        });
+        ok(d.n > 10 && !d.dot.length && !d.inset.length, `no state dot at ${width} pt: none of ${d.n} cards has one, and each title starts at its card's padding (${JSON.stringify(d)})`);
+        // The time and the pin at the title's right, as in a wider window, down to 250; below
+        // that the title keeps the card's width and they go under it, at the right edge.
+        const t = await page.evaluate(() => {
+          const out = { n: 0, beside: 0, under: 0, off: [] as string[] };
+          for (const c of document.querySelectorAll("#content .card")) {
+            out.n++;
+            const right = c.getBoundingClientRect().right - parseFloat(getComputedStyle(c).paddingRight);
+            const tr = c.querySelector(":scope > .title")!.getBoundingClientRect(), r = c.querySelector(":scope > .top")!.getBoundingClientRect();
+            if (Math.abs(r.top - tr.top) < 3 && r.left >= tr.right - 0.5) out.beside++;
+            else if (r.top >= tr.bottom - 0.5 && Math.abs(r.right - right) < 0.5) out.under++;
+            else out.off.push((c.querySelector(".title")?.textContent ?? "").trim().slice(0, 24));
+          }
+          return out;
+        });
+        ok(t.n > 10 && (width >= 250 ? t.beside : t.under) === t.n, `the time at ${width} pt: ${width >= 250 ? "beside the title" : "under the title, at the right"} on all ${t.n} cards (${JSON.stringify(t)})`);
+      }
     }
     await page.close();
   }
@@ -2803,6 +3925,121 @@ try {
     await page.mouse.wheel(0, 300);
     await page.waitForTimeout(400);
     ok((await log()).length === 1, "scroll log: one from the wheel isn't");
+    // The same wheel while another window is in front (macOS scrolls a window in the back): kept, marked.
+    await page.evaluate(() => { document.hasFocus = () => false; });
+    await page.mouse.wheel(0, -300);
+    await page.waitForTimeout(400);
+    const l2 = await log();
+    ok(l2.length === 2 && l2[1].by === "wheel in the back" && l2[1].focused === false && Object.keys(l2[1]).length === 13,
+      `scroll log: one from the wheel with the window in the back is kept, marked (${JSON.stringify(l2[1])})`);
+    // One the page makes right after a press (an answer from a card lets the cards glide at once): kept, marked.
+    await page.evaluate(() => { document.hasFocus = () => true; });
+    await catchOpens(page);
+    await page.mouse.move(4, 4); // a corner of the window, on nothing
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.evaluate(() => { document.getElementById("content")!.scrollTop += 200; });
+    await page.waitForTimeout(300);
+    const l3 = await log();
+    ok(l3.length === 3 && l3[2].by === "after a press" && Object.keys(l3[2]).length === 13, `scroll log: one right after a press is kept, marked (${JSON.stringify(l3[2])})`);
+
+    await page.close();
+  }
+
+  // A full footer gives way one tag at a time (fitTags), in a wide, short window (1730 × 400 at 125%,
+  // a 288 px footer): made-up cards with three tags that used to be cut.
+  {
+    const st0 = (await (await fetch(`${base}/api/state`)).json()) as any;
+    const now = Date.now(), MIN = 60_000;
+    const sid = (n: number) => `00000000-0000-4000-8000-${String(9900 + n).padStart(12, "0")}`;
+    const rel = (n: number, title: string) => ({ sid: sid(50 + n), title });
+    const agent = (k: number, tokens: number) => ({ id: `f${k}`, label: `Review ${k}`, model: "opus", background: false, tool: "Read", detail: "notes.md", tokens, startedAt: now - 86 * MIN, lastAt: now - 2 * MIN });
+    const mk = (n: number, title: string, project: string, more: object = {}) => ({
+      sid: sid(n), title, project, status: "done", needsYou: false, cwd: `/made-up/code/${project}`, background: false,
+      since: now - n * 7 * MIN, first: now - n * 9 * MIN, last: now - n * 7 * MIN, canAnswer: false, canSay: false, model: "claude-opus-5-5", effort: "high", pm: "default",
+      worked: 20 * MIN, agents: [], agentCount: 0, commands: [], commandCount: 0, workflows: [], plan: null, reminder: null, made: [], recap: "Done.", ...more,
+    });
+    const FOOT = {
+      scratch: mk(1, "Model the recipe database", "scratch-2026-11-30-a41c2e", { from: rel(1, "Recipe cards for the bakery website with prices") }),
+      short: mk(2, "Archive cleanup, tools compared", "photo-archive", { from: rel(2, "Archive cleanup and tagging plan"), sides: [rel(3, "Tag rules"), rel(4, "Date fixes")] }),
+      agents: mk(3, "Recipe cards for the bakery website", "inventory-sync", { sides: [rel(5, "Model the recipe database")],
+        agents: [agent(1, 101_000), agent(2, 101_000), agent(3, 101_000), agent(4, 0), agent(5, 0)], agentCount: 5 }),
+      task: mk(4, "Stock check for the bike shop", "bike-shop-site", { sides: [rel(6, "Restock list")],
+        made: [{ id: "t-stock", name: "Weekly stock check for every new delivery", enabled: true, next: now + 86_400_000 }] }),
+      // A folder just over half, beside a side session and an agents' line that shrinks to "2 agents".
+      near: mk(7, "Sort the pantry list", "recipe-book-sync-archive-v2", { sides: [rel(7, "Pantry labels")],
+        agents: [agent(6, 160_000), agent(7, 161_000)], agentCount: 2 }),
+      fits: mk(5, "Fix the date picker", "docs"),
+      alone: mk(6, "Sort the onboarding bugs", "customer-onboarding-experience-platform-monorepo"),
+    };
+    const page = await browser.newPage({ viewport: { width: 1730, height: 400 }, deviceScaleFactor: 1.25 });
+    const errors: string[] = [];
+    page.on("pageerror", (x: any) => errors.push(String(x)));
+    await page.addInitScript(() => { (window as any).EventSource = function () { const e = { close() {}, addEventListener() {} }; (window as any).__es = e; return e; }; });
+    await page.goto(base + "/");
+    await page.waitForFunction(() => (window as any).__es?.onmessage);
+    await page.evaluate(() => (window as any).__es.onopen?.());
+    await page.evaluate((d: string) => (window as any).__es.onmessage({ data: d }), JSON.stringify({ ...st0, now, needs: 0, attention: [], pins: [], sessions: Object.values(FOOT) }));
+    await page.waitForSelector(`.card[data-sid="${FOOT.alone.sid}"]`);
+    await page.waitForTimeout(700);
+    // Each footer: its steps, its width, and each tag shown: its words, whether they're cut, its width.
+    const feet = () => page.evaluate((sids: string[]) => Object.fromEntries(sids.map((sid) => {
+      const t = document.querySelector(`.card[data-sid="${sid}"] > .tags`) as HTMLElement;
+      const box = t.getBoundingClientRect();
+      const tags = [...t.children].filter((x) => x.getClientRects().length).map((x) => {
+        const w = x.querySelector(":scope > span") as HTMLElement | null, b = x.getBoundingClientRect();
+        return { cls: (x as HTMLElement).className, text: (x as HTMLElement).innerText.trim(), cut: !!w && w.getClientRects().length > 0 && w.scrollWidth > w.clientWidth + 0.5,
+          words: !!w && w.getClientRects().length > 0, w: b.width, past: b.right > box.right + 0.5, end: b.right - box.left };
+      });
+      return [sid, { steps: [...t.classList].filter((c) => c.startsWith("f-")), w: box.width, tags }];
+    })), Object.values(FOOT).map((s) => s.sid));
+    const of = (all: any, s: { sid: string }) => all[s.sid];
+    const tagIn = (f: any, cls: string) => f.tags.find((x: any) => x.cls.split(" ").includes(cls));
+    let all = await feet();
+    const say = (s: { sid: string }) => JSON.stringify(of(all, s));
+    ok(Math.abs(of(all, FOOT.fits).w - 288) < 1.5, `footer, the wide short window: a card's footer is 288 px wide, as in the wide short window (${of(all, FOOT.fits).w})`);
+    {
+      const f = of(all, FOOT.task);
+      ok(f.steps.join() === "f-task" && !tagIn(f, "made").words && !f.tags.some((x: any) => x.cut) && tagIn(f, "sides").text === "1 side session" && tagIn(f, "name").text === "bike-shop-site",
+        `footer, the wide short window: a task with a long name goes to its icon first, and nothing else gives way (${say(FOOT.task)})`);
+    }
+    {
+      const f = of(all, FOOT.agents), ag = tagIn(f, "ag");
+      ok(!/tokens/.test(ag.text) && /^5 agents/.test(ag.text) && !tagIn(f, "name").cut && !f.tags.some((x: any) => x.cut),
+        `footer, the wide short window: the agents' line drops its tokens before any name is cut (${say(FOOT.agents)})`);
+    }
+    {
+      const f = of(all, FOOT.short), from = f.tags.find((x: any) => x.text.startsWith("From"));
+      ok(tagIn(f, "sides").text === "2" && tagIn(f, "name").text === "photo-archive" && !tagIn(f, "name").cut && from.cut && f.steps.includes("f-names"),
+        `footer, the wide short window: side sessions go to their count, a short folder stays whole and "From …" is cut (${say(FOOT.short)})`);
+    }
+    {
+      const f = of(all, FOOT.scratch), name = tagIn(f, "name"), from = f.tags.find((x: any) => x.text.startsWith("From"));
+      ok(Math.abs(name.w - f.w / 2) < 1.5 && name.cut && from.cut && from.w > 60,
+        `footer, the wide short window: a long folder beside "From …" keeps half the footer, and both are cut (${say(FOOT.scratch)})`);
+    }
+    {
+      const f = of(all, FOOT.near), name = tagIn(f, "name"), end = Math.max(...f.tags.map((x: any) => x.end));
+      ok(f.steps.includes("f-time") && name.w > f.w / 2 + 1 && (!name.cut || end > f.w - 1.5),
+        `footer, the wide short window: a folder just over half takes back the room the agents' line left free (${say(FOOT.near)})`);
+    }
+    ok(!of(all, FOOT.fits).steps.length, `footer, the wide short window: a footer with room gives nothing way (${say(FOOT.fits)})`);
+    ok(of(all, FOOT.alone).steps.length > 0 && tagIn(of(all, FOOT.alone), "name").w > of(all, FOOT.alone).w - 2,
+      `footer, the wide short window: a long folder alone keeps the whole footer (${say(FOOT.alone)})`);
+    // Anywhere: only a name or the agents' line is ever cut, and only once every other step is
+    // taken; nothing goes past the footer's end. Again after the window changes size.
+    // And a cut name never sits beside free room.
+    const sound = () => Object.entries(all).every(([, f]: [string, any]) => !f.tags.some((x: any) => x.past)
+      && f.tags.filter((x: any) => x.cut).every((x: any) => f.steps.includes("f-names") && /\b(name|rel|ag)\b/.test(x.cls) && !/\bsides\b/.test(x.cls))
+      && (!f.tags.some((x: any) => x.cut && /\bname\b/.test(x.cls)) || Math.max(...f.tags.map((x: any) => x.end)) > f.w - 1.5));
+    ok(sound() && !errors.length, `footer, the wide short window: only names are cut, after every other step, and nothing goes past the end (${JSON.stringify(errors)})`);
+    await page.locator("#week").screenshot({ path: join(OUT, "footers-wide-short.png") });
+    for (const size of [{ width: 1280, height: 560 }, { width: 600, height: 900 }, { width: 2200, height: 600 }]) {
+      await page.setViewportSize(size);
+      await page.waitForTimeout(500);
+      all = await feet();
+      ok(sound(), `footer, resized to ${size.width} × ${size.height}: fitted again, only names cut, nothing past the end (${JSON.stringify(Object.values(all).map((f: any) => [f.steps.length, Math.round(f.w)]))})`);
+    }
     await page.close();
   }
 

@@ -6,7 +6,10 @@
 //   bun test/demo.ts --edge   → adds the edge cases: long text, a usage limit, a stopped
 //                               session, one closed mid-turn, many agents, an idle one,
 //                               and three cloud sessions from a made-up web cache
-//   bun test/demo.ts --hot    → a week running hot: the forecast and its card; --limit, a week used up
+//   bun test/demo.ts --hot    → a week running hot: the forecast and its card; --limit, a week used up;
+//                               --credits (with --limit), credits paying for it: $12.40 of $40
+//   bun test/demo.ts --reset  → a week that reached 100%, had its limit reset and is part-way into
+//                               another 100%: the week read as 100 + 100
 //   bun test/demo.ts --gif    → only four sessions, for docs/demo.gif: a line on stdin plays its story
 //   bun test/demo.ts --anatomy → only three cards, for docs/card-anatomy.png: one needs you,
 //                               one works, one is done with a folder, a relative and a task
@@ -249,9 +252,9 @@ writeFileSync(join(appDir, "local_login.json"), JSON.stringify({
 const taskFile: any[] = [];
 let runFiles = 0;
 const prev = (cron: string, before = now) => prevRun(parseCron(cron)!, before)!;
-function task(id: string, name: string, cron: string, cwd: string, o: { enabled?: boolean; lastFor?: number; created?: number } = {}) {
+function task(id: string, name: string, cron: string, cwd: string, o: { enabled?: boolean; lastFor?: number; created?: number; model?: string } = {}) {
   taskFile.push({
-    id, displayName: name, cronExpression: cron, enabled: o.enabled ?? true, cwd,
+    id, displayName: name, cronExpression: cron, enabled: o.enabled ?? true, cwd, ...(o.model ? { model: o.model } : {}),
     filePath: `/Users/demo/.claude/scheduled-tasks/${id}/SKILL.md`,
     createdAt: o.created ?? now - 30 * 24 * 60 * MIN,
     ...(o.lastFor ? { lastScheduledFor: new Date(o.lastFor).toISOString(), lastRunAt: new Date(o.lastFor + MIN).toISOString() } : {}),
@@ -264,11 +267,11 @@ function runOf(sid: string, taskId: string, title: string, cwd: string, at: numb
 }
 
 // Its last run asks you something (the release notes card above).
-task("release-notes", "Weekly release notes", "0 16 * * 5", project("docs"), { lastFor: prev("0 16 * * 5") });
+task("release-notes", "Weekly release notes", "0 16 * * 5", project("docs"), { lastFor: prev("0 16 * * 5"), model: "claude-sonnet-5-5" });
 runOf(releaseRun, "release-notes", "Release notes for 2.4", project("docs"), now - 15 * MIN,
   { model: "claude-opus-5-5", effort: "xhigh", sessionSettings: { ultracode: true } });
 // Running right now (the workflow above).
-task("data-audit", "Nightly data audit", "0 2 * * *", project("analytics"), { lastFor: prev("0 2 * * *") });
+task("data-audit", "Nightly data audit", "0 2 * * *", project("analytics"), { lastFor: prev("0 2 * * *"), model: "claude-opus-5-5" });
 runOf(auditRun, "data-audit", "Nightly data audit", project("analytics"), now - 22 * MIN, { model: "claude-opus-5-5", effort: "high" });
 // Ran fine, three times.
 const builds = "30 10 * * 1-5";
@@ -286,7 +289,7 @@ task("metrics-email", "Daily metrics email", daily, project("analytics"), { last
 runOf(finished("Daily metrics email", project("analytics"), ranAt + 8 * MIN, "Sent the metrics summary to the team channel."),
   "metrics-email", "Daily metrics email", project("analytics"), ranAt);
 // New, hasn't run yet, set up by a session earlier today.
-task("monthly-report", "Monthly usage report", "0 9 1 * *", project("analytics"), { created: now - 4 * 60 * MIN });
+task("monthly-report", "Monthly usage report", "0 9 1 * *", project("analytics"), { created: now - 4 * 60 * MIN, model: "claude-haiku-5-5" });
 s = finished("Set up the monthly usage report", project("analytics"), now - 4 * 60 * MIN + 2 * MIN,
   "The report runs on the 1st of each month at 9 AM and posts to the team channel.");
 ev(s, now - 4 * 60 * MIN, { ev: "PostToolUse", tool: "mcp__scheduled-tasks__create_scheduled_task", x: { task: "monthly-report" }, cwd: project("analytics") });
@@ -467,30 +470,43 @@ if (EDGE) {
 writeFileSync(join(appDir, "scheduled-tasks.json"), JSON.stringify({ scheduledTasks: taskFile, recordedSkips: skips }));
 
 // The plan's usage, as the status line saves it: a week on pace (--hot: well
-// past an even pace), and the last 5 hours.
+// past an even pace), and the last 5 hours. --reset: the week reached 100% on its fifth day,
+// its limit was reset 40 minutes later, and the new 100% is a third used.
 const hot = process.argv.includes("--hot");
 const limit = process.argv.includes("--limit"); // a week used up, 5 hours before it resets
-const weekResets = Math.floor(now / 1000 + (limit ? 5 * 3600 : 3.25 * 86400));
-const weekUsed = limit ? 100 : hot ? 74 : 50;
+const RESET = process.argv.includes("--reset");
+// --credits: the week is used up and the plan's credits are paying for the work (made-up amounts).
+if (limit && process.argv.includes("--credits")) writeFileSync(join(dir, "credits.json"), JSON.stringify({ at: now, spent: 12.4, limit: 40, cur: "$", resets: "Feb 1" }));
+const weekResets = Math.floor(now / 1000 + (limit ? 5 * 3600 : RESET ? 2.25 * 86400 : 3.25 * 86400));
+const weekUsed = limit ? 100 : hot ? 74 : RESET ? 34 : 50;
 writeFileSync(join(dir, "usage.json"), JSON.stringify({
   at: now / 1000 - 4 * 60,
   week: { used_percentage: weekUsed, resets_at: weekResets },
   five_hour: { used_percentage: hot ? 61 : 22, resets_at: Math.floor(now / 1000 + 2.4 * 3600) },
 }));
 // The week so far, as the server keeps it from the status line's readings: a climb in
-// working hours, flat at night, one line each time the share changes.
+// working hours, flat at night, one line each time the share changes. With --reset, two
+// climbs: to 100% in four days, then from the reset to now. The server reads the drop as the
+// limit reset.
 {
   const resets = weekResets * 1000, start = resets - 7 * 86400_000, end = now - 4 * 60_000, step = 15 * 60_000;
   const busy = (t: number) => { const h = new Date(t).getHours(); return h >= 9 && h < 21 ? 1 + 0.6 * Math.sin(t / 5e6) : 0; };
-  let total = 0;
-  for (let t = start; t < end; t += step) total += busy(t);
   const lines: string[] = [];
-  let sum = 0, last = 0;
-  for (let t = start; t < end; t += step) {
-    sum += busy(t);
-    const pct = Math.floor((weekUsed * sum) / total);
-    if (pct !== last) lines.push(JSON.stringify({ at: t + step, pct, resets })), (last = pct);
-  }
+  const climb = (from: number, to: number, used: number) => {
+    let total = 0;
+    for (let t = from; t < to; t += step) total += busy(t);
+    let sum = 0, last = 0;
+    for (let t = from; t < to; t += step) {
+      sum += busy(t);
+      const pct = Math.floor((used * sum) / total);
+      if (pct !== last) lines.push(JSON.stringify({ at: t + step, pct, resets })), (last = pct);
+    }
+  };
+  if (RESET) {
+    const full = start + 4 * 86400_000 + 2 * 3600_000;
+    climb(start, full, 100);
+    climb(full + 40 * 60_000, end, weekUsed);
+  } else climb(start, end, weekUsed);
   writeFileSync(join(dir, "usage-history.jsonl"), lines.join("\n") + "\n");
 }
 
@@ -740,10 +756,12 @@ const playPermit = async (p: Permit) => {
   }
 };
 if (!GIF && !ANATOMY) for (const p of permits) void playPermit(p);
-const stop = () => {
+// The server writes its database out as it stops: its folder goes once it has.
+const stop = async () => {
   permitStop.abort();
   for (const m of mods) m.stop();
   server.kill();
+  await Promise.race([server.exited, Bun.sleep(3000)]).catch(() => {});
   rmSync(dir, { recursive: true, force: true });
   process.exit(0);
 };

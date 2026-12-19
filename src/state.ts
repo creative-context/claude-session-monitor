@@ -51,6 +51,10 @@ export type Session = {
   relays?: string[]; // sessions its closing message says are waiting for you (Claude Code IDs)
   relaysAhead?: boolean; // its closing says a session it starts will ask you, naming none
   relayed?: string[]; // the ones whose question it asks you now
+  // The links its closing gives where it says a session waits for you, as written: the Claude
+  // app's ID and the link's words. known: the server knew that ID when it read the closing.
+  // One it didn't is read again once the app gives that session a Claude Code ID (it starts).
+  relayLinks?: { key: string; title?: string; known?: boolean }[];
   // Handing your next step to another session: the turn sent a message to it, and what it asks
   // of you names it ("Approve it in Shed once it shows the totals"). to: that session; at: this turn's
   // start; got: when it got a message from this one, since then.
@@ -65,10 +69,15 @@ export type Session = {
   askSoon?: { tool: string; text: string; at: number }; // asked in the Claude app's own dialog, not answered yet (checkAppAsks)
   waitAgent?: string; // the subagent whose permission request it waits on, if it's one
   waitPrev?: Status; // what it was doing before it started waiting
+  waitTool?: string; // the main agent's tool a permission wait is for, as its request named it (in memory only)
+  waitAt?: number; // when that wait began, to tell a tool started beside it from Claude moving on (in memory only)
   prompt?: string;
   recap?: string;
   ask?: string;
   answers?: Answer[]; // the answer buttons under its question (wrap_up's actions), only with an ask
+  // Its buttons, held while a turn you didn't start runs (a session's note, a task's result): back
+  // if that turn asks the same question again, gone with your own prompt. In memory only.
+  kept?: { answers: Answer[]; ask: string };
   reply?: Reply; // an answer you gave from its card, a button or your words, on its way (in memory only)
   plan?: Step[];
   agents: Map<string, Agent>;
@@ -123,6 +132,7 @@ export type Reminder = { id: string; at: number; cron?: string; rec?: boolean; u
 export type Task = {
   id: string; name: string; cron?: string; at?: number; enabled: boolean; cwd?: string; file?: string; // cron, or at for a one-time task
   created?: number; lastRunAt?: number; lastScheduledFor?: number;
+  model?: string; // the model its runs start on, as the app names it ("claude-opus-5-5")
   skips?: { at: number; reason: string }[]; // tries to start a run the app gave up on, since its last run
 };
 export const tasks = new Map<string, Task>();
@@ -163,6 +173,10 @@ export const bumpView = () => {
   listener?.(false);
 };
 
+// What the page shows about the server itself: storage, set when sessions.db can't be used and
+// History lives in memory only for this run (src/db.ts).
+export const health: { storage?: string } = {};
+
 // The Claude app's own session IDs (as in its "#local_…" links) → Claude Code's.
 export const localToCli = new Map<string, string>();
 
@@ -182,6 +196,9 @@ const APP_ASKS: [RegExp, string][] = [
   [/^mcp__ccd_settings__set_setting$/, "Wants to change a setting"],
   [/^mcp__ccd_directory__request_directory$/, "Wants access to a folder"],
 ];
+// A tool that starts this soon after a permission request runs beside it, in the same batch (src/session.ts, waitsOnTool).
+export const BESIDE_MS = 1500;
+
 export function appAsk(tool?: string, x?: Record<string, unknown>): string | undefined {
   if (!tool || (tool === "mcp__ccd_session__start_session" && x?.init !== "offer")) return undefined;
   return APP_ASKS.find(([re]) => re.test(tool))?.[1];

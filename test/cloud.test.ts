@@ -80,3 +80,28 @@ test("opening one: the app's link for a session ID of its shape, else the app", 
   expect(openArgs("session_../../x")).toEqual(["open", "-a", "Claude"]);
   expect(openArgs("other")).toEqual(["open", "-a", "Claude"]);
 });
+
+test("a cache file that couldn't be read is read again on the next pass, even unchanged", () => {
+  // In a child process: cloud sessions are read only with CSM_CLOUD=1, set before the module loads.
+  const { mkdtempSync } = require("node:fs") as typeof import("node:fs");
+  const { tmpdir } = require("node:os") as typeof import("node:os");
+  const { join } = require("node:path") as typeof import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "csm-unit-cloud-"));
+  const script = `
+    const { chmodSync } = require("node:fs");
+    const { writeCache, madeUpCache } = await import(${JSON.stringify(import.meta.dir + "/cloud-cache.ts")});
+    const C = await import(${JSON.stringify(import.meta.dir + "/../src/cloud.ts")});
+    const f = writeCache(process.env.CSM_CLAUDE_WEB, madeUpCache(Date.now()));
+    chmodSync(f, 0o000); // can't be read now; its name, time and size stay the same
+    C.checkCloud();
+    const before = C.cloudSessions().length;
+    chmodSync(f, 0o600);
+    C.checkCloud();
+    console.log(JSON.stringify({ before, after: C.cloudSessions().length }));`;
+  const r = Bun.spawnSync(["bun", "-e", script], {
+    env: { ...process.env, CSM_CLOUD: "1", CSM_CLAUDE_WEB: join(dir, "web"), CSM_DIR: dir, CSM_APP_SESSIONS: join(dir, "app"), CSM_PROJECTS: join(dir, "projects") },
+  });
+  const out = JSON.parse(r.stdout.toString().trim().split("\n").at(-1) || "{}");
+  expect(out.before).toBe(0);
+  expect(out.after).toBeGreaterThan(0);
+});

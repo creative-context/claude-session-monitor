@@ -3,7 +3,7 @@
 // `bun test test/server.test.ts`. Never touches ~/.claude-session-monitor: the folder is a
 // temp one, set before anything reads it, and the database test checks that it is.
 process.env.TZ = "UTC";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 process.env.CSM_DIR ??= mkdtempSync(join(tmpdir(), "csm-unit-"));
@@ -17,6 +17,7 @@ const state = await import("../src/state.ts");
 const config = await import("../src/config.ts");
 const dbm = await import("../src/db.ts");
 const { parentGone, safe } = await import("../server.ts");
+const { describeCron } = await import("../cron.ts");
 
 const NOW = Date.UTC(2026, 10, 12, 15, 0); // Thursday, November 12, 3:00 PM
 const MIN = 60_000;
@@ -88,6 +89,11 @@ describe("usage probe", () => {
   });
   test("not when the hook has been silent for a week", () => {
     expect(probeDue(NOW, NOW - 8 * 24 * 60 * MIN, null)).toBe(false);
+  });
+  test("never read: only after something happened here since the last try", () => {
+    const tried = NOW - PROBE_EVERY;
+    expect(probeDue(NOW, tried - MIN, null, tried)).toBe(false); // Claude Code gave no reading, and nothing happened since
+    expect(probeDue(NOW, tried + MIN, null, tried)).toBe(true);
   });
 });
 
@@ -174,5 +180,36 @@ describe("staying up", () => {
     const p = Bun.spawnSync(["true"]);
     expect(parentGone(p.pid)).toBe(true);
     expect(parentGone(0)).toBe(false);
+  });
+});
+
+describe("cron in words", () => {
+  test("every few minutes or hours only when the steps are even through the hour or the day", () => {
+    expect(describeCron("*/15 * * * *")).toBe("Every 15 minutes");
+    expect(describeCron("0 */6 * * *")).toBe("Every 6 hours");
+    expect(describeCron("*/45 * * * *")).toBeNull(); // :00 and :45
+    expect(describeCron("*/90 * * * *")).toBeNull(); // every hour
+    expect(describeCron("0 */5 * * *")).toBeNull(); // 0, 5, 10, 15 and 20, then 4 hours to midnight
+  });
+  test("a day that never comes has no words", () => {
+    expect(describeCron("0 9 31 2 *")).toBeNull();
+    expect(describeCron("0 9 31 4 *")).toBeNull();
+    expect(describeCron("0 9 29 2 *")).toBe("Every year on Feb 29 at 9:00 AM");
+    expect(describeCron("0 9 31 * *")).toBe("Monthly on the 31st at 9:00 AM");
+  });
+});
+
+describe("the hook installer", () => {
+  test("it removes only its own hook, not another tool's script with a similar name", () => {
+    const dir = mkdtempSync(join(tmpdir(), "csm-unit-settings-"));
+    const file = join(dir, "settings.json");
+    expect(file.startsWith(tmpdir())).toBe(true); // never the real settings
+    const theirs = ["/made-up/tools/hooks/session-hook.sh", "/made-up/bin/my-session-hook.sh", "/made-up/session-hook.sh.bak"];
+    const ours = ['"/made-up/home/.claude-session-monitor/hooks/session-hook.sh"', "/made-up/home/code/claude-session-monitor/hooks/session-hook.sh"];
+    writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: "*", hooks: [...theirs, ...ours].map((command) => ({ type: "command", command })) }] } }));
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "install-hooks.ts"), "--uninstall"], { env: { ...process.env, CSM_SETTINGS: file } });
+    expect(r.exitCode).toBe(0);
+    const left = JSON.parse(readFileSync(file, "utf8")).hooks?.PreToolUse?.flatMap((e: any) => e.hooks.map((h: any) => h.command));
+    expect(left).toEqual(theirs);
   });
 });

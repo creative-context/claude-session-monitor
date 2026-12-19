@@ -76,13 +76,17 @@ export function add(hour: number, k: string, v: number) {
 }
 
 let dbRef: Database | undefined;
-export function useDatabase(d: Database) {
-  dbRef = d;
-  spans.clear();
+// Insights' tables, on any connection (src/db.ts also checks a file with them before using it).
+export function statsTables(d: Database) {
   d.exec("CREATE TABLE IF NOT EXISTS hours (hour INTEGER NOT NULL, k TEXT NOT NULL, v REAL NOT NULL, PRIMARY KEY (hour, k)) WITHOUT ROWID");
   d.exec("CREATE TABLE IF NOT EXISTS spans (hour INTEGER PRIMARY KEY, v TEXT NOT NULL)");
   d.exec("CREATE TABLE IF NOT EXISTS waits (sid TEXT NOT NULL, at INTEGER NOT NULL, ms INTEGER, PRIMARY KEY (sid, at)) WITHOUT ROWID");
   d.exec("CREATE INDEX IF NOT EXISTS waits_at ON waits(at)");
+}
+export function useDatabase(d: Database) {
+  dbRef = d;
+  spans.clear();
+  statsTables(d);
   // When counting began on this Mac: the first hour, set once.
   d.query("INSERT OR IGNORE INTO meta (key, value) VALUES ('stats_since', ?)").run(String(hourOf(Date.now())));
   open.clear();

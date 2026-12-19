@@ -208,7 +208,7 @@ export function checkCloud() {
       // A file that can't be read now (still being written, say) is tried again next time; one
       // that reads but doesn't decode isn't, until it changes.
       let raw: Uint8Array;
-      try { raw = readFileSync(x.f); } catch (e) { failed ??= why(e); continue; }
+      try { raw = readFileSync(x.f); } catch (e) { failed ??= why(e); seen = undefined; continue; } // the next pass looks again, unchanged or not
       let v: any;
       try { v = decodeValue(raw); } catch (e) { others.set(key, why(e)); failed ??= why(e); continue; }
       if (!v || typeof v !== "object" || !("clientState" in v)) { others.set(key, ""); continue; }

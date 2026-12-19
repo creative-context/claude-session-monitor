@@ -53,6 +53,21 @@ export function answersOf(raw: unknown): Answer[] | undefined {
   return list.length ? list : undefined;
 }
 
+// A prompt you didn't write: a note from a session it started, a background task's result,
+// another session's message, a CI event. It doesn't answer the question the card asks.
+const NOT_YOURS = /^\s*<(system-reminder|task-notification|side-sessions-event|cross-session-message|ci-monitor-event)\b/;
+export const notYours = (prompt?: string) => typeof prompt === "string" && NOT_YOURS.test(prompt);
+
+// Whether two questions are one asked again: the shorter one's words start the other's, ignoring
+// accents, capitals and punctuation, so choices added at the end ("…: 1) yes, or 2) wait?") match.
+const plainWords = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+export function sameQuestion(a?: string, b?: string) {
+  if (!a || !b) return false;
+  const x = plainWords(a), y = plainWords(b);
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return short.length >= 12 && (long === short || long.startsWith(`${short} `));
+}
+
 // ---------------------------------------------------------------- who can take an answer
 
 // When each session's mod last asked, by session ID. Kept apart from the sessions, since a

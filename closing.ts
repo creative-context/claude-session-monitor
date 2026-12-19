@@ -16,6 +16,7 @@ export type Closing = {
   relayed: string[]; // the sessions whose question it passes on to you
   relays: string[]; // every session it says is waiting for you
   ahead: boolean; // it says a session will ask you, and names none: one it's about to start
+  links: { key: string; title?: string }[]; // the links where it says a session waits for you, known or not
 };
 
 export const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
@@ -34,7 +35,7 @@ type Ctx = { others: Other[]; own: string[] };
 export function classifyClosing(text: string, others: Other[] = [], own: string[] = []): Closing {
   const ctx = { others, own };
   const ask = closingQuestion(text) ?? closingRequest(text);
-  return { ask, askText: ask && askWithLead(text, ask), relayed: ask ? relayedTo(text, ask, ctx) : [], relays: relaysIn(text, ctx), ahead: relaysAhead(text, ctx) };
+  return { ask, askText: ask && askWithLead(text, ask), relayed: ask ? relayedTo(text, ask, ctx) : [], relays: relaysIn(text, ctx), ahead: relaysAhead(text, ctx), links: relayLinks(text) };
 }
 
 // ---------------------------------------------------------------- what the closing asks
@@ -107,8 +108,19 @@ function closingQuestion(text: string): string | undefined {
   const dataQ = ending(beforeData);
   const q = ending(closingSentences(text, 2))
     ?? closingItems(text).map(lastSentence).find(open)
+    ?? listQuestion(text, open)
     ?? (dataQ && !headingLike(dataQ) && !(dataQ === beforeData.at(-1) && rhetorical(dataQ, "")) ? dataQ : undefined);
   return q && q.length > 3 ? q.slice(0, 160) : undefined;
+}
+
+// A question that heads the numbered choices the message ends on ("**¿Qué hago?**\n1. …\n2. …
+// Dime cuál."): the choices answer it, so it's the question, not a request inside one of
+// them. A question about the work that heads a list of findings ("¿Qué cambió?") isn't.
+function listQuestion(text: string, open: (s: string) => boolean): string | undefined {
+  const { items, lead } = endingList(text);
+  if (items.filter((it) => /^\s*\d+[.)]/.test(it)).length < 2 || LIST_ITEM.test(lead)) return undefined;
+  const q = lastSentence(lead);
+  return q && open(q) && !headingLike(q) && !rhetorical(q, "") ? q : undefined;
 }
 
 // A short question that names a thing ("¿El resultado?", "And the numbers?", "¿Y las pruebas?")
@@ -147,6 +159,10 @@ function addressesYou(q: string): boolean {
 // The items of the list a closing message ends on, each with its lines joined. Its items may
 // sit apart, with blank lines between them; the list starts after its lead-in.
 function closingItems(text: string): string[] {
+  return endingList(text).items;
+}
+// The same list, and the line just above it, its lead-in ("¿Qué hago?", "Which one?").
+function endingList(text: string): { items: string[]; lead: string } {
   const lines = closingLines(text);
   const inList = (l: string) => LIST_ITEM.test(l) || /^\s+\S/.test(l);
   let i = lines.length - 1;
@@ -168,7 +184,8 @@ function closingItems(text: string): string[] {
       cur = [];
     }
   }
-  return items;
+  while (i >= 0 && !lines[i].trim()) i--;
+  return { items, lead: i >= 0 ? lines[i].trim() : "" };
 }
 const lastSentence = (item: string) =>
   (markless(uncode(item)).replace(LIST_ITEM, "").match(SENTENCE) ?? []).map((s) => s.trim()).filter(Boolean).at(-1) ?? "";
@@ -312,6 +329,20 @@ const RELAY = new RegExp(String.raw`\b(${[
   String.raw`(answer|reply) (it |them )?there`,
 ].join("|")})\b`);
 
+// Words that send you to another session to act there: "abre esa sesión y aprueba el
+// plan", "Open the other session and approve the plan". Not said of yourself ("Should I
+// open that session?", "¿Abro esa sesión?") or as an aside ("if you want the detail, open that
+// session"), and only in the sentence that asks or in a line of its own: a later sentence
+// after a question of this session's ("…? Open that session for the detail.") leaves the
+// question here.
+const GO_THERE = new RegExp(String.raw`\b(${[
+  String.raw`(abre|ve a|entra a|pasa a|cambia a|regresa a|vuelve a) (esa|su|la otra) sesion`,
+  String.raw`(?<!\b(i|we|to|ll|me|should|shall|can|could|will|would|may|might) )(open|go to|switch to|head to|jump to|go back to|return to) (that|its|their|the other) session`,
+].join("|")})\b`);
+const IF = /\b(si|if)\b/;
+const goesThere = (folded: string) => (folded.match(SENTENCE) ?? []).some((x) => GO_THERE.test(x) && !IF.test(x));
+const relays = (folded: string) => RELAY.test(folded) || goesThere(folded);
+
 // The sessions a relaying sentence points to: the ones it links, or else the ones it names.
 function pointedAt(text: string, ctx: Ctx): string[] {
   const linked = linkedSessions(text, ctx);
@@ -342,7 +373,7 @@ function relayedTo(text: string, ask: string, ctx: Ctx): string[] {
   const k = sentences.findIndex((x) => x.trim().startsWith(ask));
   const own = sentences[k] ?? "";
   if (linkedSessions(own, ctx).length) return linkedSessions(own, ctx);
-  if (RELAY.test(fold(own))) return namedOr(own, () => linksAbove(lines, at, ctx), ctx);
+  if (relays(fold(own))) return namedOr(own, () => linksAbove(lines, at, ctx), ctx);
   const rest: string[] = sentences.slice(k + 1);
   for (let j = at + 1; j < lines.length && lines[j].trim(); j++) rest.push(markless(lines[j]));
   for (const x of rest) {
@@ -367,10 +398,30 @@ function namedOr(text: string, otherwise: () => string[], ctx: Ctx): string[] {
 function relaysIn(text: string, ctx: Ctx): string[] {
   const lines = closingLines(text);
   return [...new Set(lines.flatMap((l, i) => {
-    if (!RELAY.test(fold(markless(l)))) return [];
+    if (!relays(fold(markless(l)))) return [];
     const here = pointedAt(markless(l), ctx);
     return here.length ? here : linksAbove(lines, i, ctx);
   }))];
+}
+
+// The links of the lines that say a session waits for you, or the nearest above one that
+// doesn't link it, as written: the Claude app's ID for it ("local_…", whole or its first
+// characters) and the link's words. The server may not know that ID yet: the app gives a
+// session its Claude Code ID only once it starts.
+function linksOf(line: string): { key: string; title?: string }[] {
+  return [...line.matchAll(/\[([^\]\n]{1,120})\]\(#?(local_[0-9a-f-]{8,36})\)|\blocal_([0-9a-f]{8}[0-9a-f-]{0,28})/g)]
+    .map((m) => (m[2] ? { key: m[2], title: m[1].trim() } : { key: `local_${m[3]}` }));
+}
+function relayLinks(text: string): { key: string; title?: string }[] {
+  const lines = closingLines(text);
+  const found = new Map<string, string | undefined>();
+  lines.forEach((l, i) => {
+    if (!relays(fold(markless(l)))) return;
+    let here = linksOf(l);
+    for (let j = i - 1; !here.length && j >= 0; j--) here = linksOf(lines[j]);
+    for (const x of here) found.set(x.key, found.get(x.key) ?? x.title);
+  });
+  return [...found].map(([key, title]) => (title ? { key, title } : { key }));
 }
 
 // A sentence that says a session will ask you ("Antes de empezar, la sesión te va a preguntar
@@ -406,5 +457,5 @@ export const unlinked = (text: string | undefined) => text?.replace(/\[([^\]\n]{
 // The sessions a note (the Claude app's own summary of a turn) says the waiting is in:
 // "Answer billing-api's two questions in its session". Empty when it doesn't say so.
 export function relayTargets(text: string, others: Other[] = [], own: string[] = []): string[] {
-  return RELAY.test(fold(text)) ? pointedAt(text, { others, own }) : [];
+  return relays(fold(text)) ? pointedAt(text, { others, own }) : [];
 }

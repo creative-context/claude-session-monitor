@@ -67,7 +67,19 @@ function end(a: Ask, w: Waiter, r: Response) {
   if (r.status === 204) later(HEARD_MS + 50, () => checkPermits());
 }
 
+// In server.log, so a card that showed a permission without Allow and Deny can be told apart:
+// the plugin never asked, its key was refused, or the session never showed the wait. The
+// session's ID cut to 8 characters and the tool's name; never what the tool would do.
+const short = (sid: string) => sid.slice(0, 8);
+let refusedAt = 0;
+function noted(a: Ask) {
+  const how = a.state === "sent" || a.state === "sending" ? (a.allow ? "allowed from the card" : "denied from the card")
+    : a.seen ? "settled in the session's dialog, or the session moved on" : "the session never showed the wait";
+  console.log(`Permission ask for ${short(a.sid)} (${a.tool}${a.agent ? ", a subagent" : ""}) ended: ${how}.`);
+}
+
 function drop(a: Ask, now: number) {
+  noted(a);
   if (a.waiter) end(a, a.waiter, none(410));
   clearTimeout(a.timer);
   const rest = (asks.get(a.sid) ?? []).filter((x) => x !== a);
@@ -139,7 +151,11 @@ export function permissionRoutes(req: Request, url: URL): Response | Promise<Res
     if (!SID.test(sid)) return none(404);
     return req.method === "POST" ? decide(req, sid) : none(405);
   }
-  if (!fromPlugin(req)) return none(403);
+  if (!fromPlugin(req)) {
+    // Once a minute at most: a plugin with an old key keeps asking every round.
+    if (Date.now() - refusedAt > 60_000) { refusedAt = Date.now(); console.log(`Permission ask for ${short(sid)} refused: the plugin's key isn't this server's.`); }
+    return none(403);
+  }
   if (!SID.test(sid)) return signed(req, none(404));
   return signed(req, req.method === "POST" ? hold(req, sid) : none(405));
 }
@@ -176,6 +192,7 @@ async function hold(req: Request, sid: string): Promise<Response> {
       at: now, heard: now, seen: false, state: "held",
     };
     asks.set(sid, [...(asks.get(sid) ?? []), a]);
+    console.log(`Permission ask for ${short(sid)} (${a.tool}${a.agent ? ", a subagent" : ""}): the plugin hands it to the card.`);
     later(SHOW_MS + 50, () => checkPermits()); // dropped if its session never shows the wait
     if (sessions.has(sid)) bumpView();
   }

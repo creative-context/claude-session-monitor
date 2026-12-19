@@ -161,3 +161,61 @@ describe("time words", () => {
     expect(WEEK).toBe(7 * DAY);
   });
 });
+
+// A week with limit resets: each one starts another 100% at the same week's reset time, and the
+// pace, the forecast and the rows measure the allowance in use, from its start.
+describe("limit resets", () => {
+  // A made-up week: it resets in 3 days, and the limit was reset a day ago (4 days in).
+  const resets = NOW + 3 * DAY, R = NOW - DAY;
+  const reset = (pct: number, at = R, before = 100) => ({ pct, resets, refills: [{ at, before }] });
+  test("the allowance in use: its start, the week's total and its ceiling", () => {
+    expect(U.allowance(reset(12))).toEqual({ n: 1, start: R, total: 112, top: 200 });
+    expect(U.allowance({ pct: 30, resets, refills: [{ at: R - 2 * DAY, before: 100 }, { at: R, before: 96 }] })).toEqual({ n: 2, start: R, total: 230, top: 300 });
+    expect(U.allowance(week(40))).toEqual({ n: 0, start: halfway - WEEK, total: 40, top: 100 });
+    expect(U.allowance({ pct: 40, resets: halfway, refills: [] })).toEqual({ n: 0, start: halfway - WEEK, total: 40, top: 100 });
+  });
+  test("an empty list reads as no list", () => {
+    const plain = week(70), empty = { ...plain, refills: [] };
+    expect(U.pace(empty, NOW)).toEqual(U.pace(plain, NOW));
+    expect(U.forecast(empty, U.pace(empty, NOW), NOW)).toEqual(U.forecast(plain, U.pace(plain, NOW), NOW));
+    expect(U.projection(empty, U.pace(empty, NOW), NOW)).toEqual(U.projection(plain, U.pace(plain, NOW), NOW));
+    expect(U.paceRows(empty, U.pace(empty, NOW), NOW)).toEqual(U.paceRows(plain, U.pace(plain, NOW), NOW));
+  });
+  test("the pace is the share used against the allowance's time gone by", () => {
+    // A day of the 4 the allowance has: 25% gone.
+    expect(U.pace(reset(25), NOW)).toMatchObject({ key: "on-pace", gone: 25 });
+    expect(U.pace(reset(45), NOW).key).toBe("hot");
+    expect(U.pace(reset(5), NOW).key).toBe("plenty");
+    expect(U.pace(reset(100), NOW)).toMatchObject({ key: "limit", say: "Limit reached", gone: 25 });
+  });
+  test("the forecast measures from the reset, after its first 3 hours", () => {
+    const w = reset(50); // 50% in a day: 100% a day from now, 2 days before the week's reset
+    expect(U.forecast(w, U.pace(w, NOW), NOW)).toEqual({ at: NOW + DAY });
+    const soon = reset(20, NOW - 2 * HOUR); // 2 hours in: too soon
+    expect(U.forecast(soon, U.pace(soon, NOW), NOW)).toBeNull();
+    const later = reset(20, NOW - 4 * HOUR); // 4 hours in: it holds
+    expect(U.forecast(later, U.pace(later, NOW), NOW)).toEqual({ at: NOW - 4 * HOUR + 5 * 4 * HOUR });
+  });
+  test("the projection measures from the reset, early only in its first 3 hours", () => {
+    const w = reset(10); // 10% a day for 3 more days: 40% at the reset
+    expect(U.projection(w, U.pace(w, NOW), NOW)).toEqual({ at: resets, pct: 40, early: false });
+    const soon = reset(10, NOW - 2 * HOUR);
+    expect(U.projection(soon, U.pace(soon, NOW), NOW)?.early).toBe(true);
+    expect(U.projection(reset(3, NOW - 30 * 60_000), { key: "on-pace" }, NOW)).toBeNull(); // its first hour
+  });
+  test("the rows: off the allowance's even pace, its pace a day from 6 hours on, what's left a day", () => {
+    const w = reset(40); // 40% in a day, 25% gone; 60% left over 3 days
+    expect(U.paceRows(w, U.pace(w, NOW), NOW)).toEqual([["Over pace", "15%"], ["Your pace", "40% a day"], ["To last the week", "20% a day"]]);
+    const soon = reset(4, NOW - 5 * HOUR);
+    expect(U.paceRows(soon, U.pace(soon, NOW), NOW).map((r) => r[0])).toEqual(["Extra left", "To last the week"]);
+    const six = reset(6, NOW - 6 * HOUR);
+    expect(U.paceRows(six, U.pace(six, NOW), NOW)[1]).toEqual(["Your pace", "24% a day"]);
+  });
+  test("atWords: today with the time, another day with its short name", () => {
+    const at = (day: number, h: number, m = 0) => Date.UTC(2026, 10, day, h, m);
+    expect(words(U.atWords(at(12, 9, 30), NOW))).toBe("today 9:30 AM");
+    expect(words(U.atWords(at(9, 14), NOW))).toBe("Mon 2 PM");
+    expect(words(U.atWords(at(7, 7, 46), NOW, true))).toBe("Sat 8 AM");
+    expect(words(U.atWords(at(12, 9, 20), NOW, true))).toBe("today 9 AM");
+  });
+});

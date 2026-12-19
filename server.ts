@@ -13,13 +13,13 @@ import { CLAUDE_WEB, CLOUD, CLOUD_EVERY_MS, DIR, LOG, PORT, PROJECTS, TOKENS } f
 import { bumpView, onBump, sessions, version } from "./src/state.ts";
 import { hydrate, checkAppAsks } from "./src/session.ts";
 import { makePluginKey } from "./src/keys.ts";
-import { pump, replay, savePosition } from "./src/log.ts";
+import { lastStart, pump, replay } from "./src/log.ts";
 import { checkHandoffs, checkProcesses, checkQuietTurns, checkRelayed, checkTurns, relinkRelays } from "./src/turns.ts";
-import { backfillWorked, db, forgetOld, history, loadRecent, openDatabase, persist, setPin } from "./src/db.ts";
+import { backfillWorked, closeDatabase, db, fileWorksAgain, forgetOld, history, loadRecent, memoryOnly, openDatabase, persist, savedPosition, setPin } from "./src/db.ts";
 import { readDesktopSessions } from "./src/desktop.ts";
 import { scanAllAgents } from "./src/agents.ts";
 import { scanAdvisors } from "./src/advisor.ts";
-import { loadHistory, PROBE_EVERY, probeUsage, readUsage, usageView } from "./src/usage.ts";
+import { loadCredits, loadHistory, PROBE_EVERY, probeCredits, probeUsage, readUsage, usageView } from "./src/usage.ts";
 import { SERVER, needsNow, snapshot } from "./src/snapshot.ts";
 import { checkNeeds } from "./src/stats.ts";
 import { fillTokens, readTokens, stopFill } from "./src/tokens.ts";
@@ -28,7 +28,7 @@ import { type Range, SPANS, insights } from "./src/insights.ts";
 import { answerRoutes, checkAnswers } from "./src/answers.ts";
 import { checkPermits, permissionRoutes } from "./src/permissions.ts";
 import { checkCloud, findCloud, openArgs } from "./src/cloud.ts";
-import { createServer, parentGone as kitParentGone, safe } from "./src/server-kit.ts";
+import { createServer, parentGone as kitParentGone, report, safe } from "./src/server-kit.ts";
 
 // Next to this file, both in a checkout and in the app, where server.js is the bundle.
 const PUBLIC = join(import.meta.dir, "public");
@@ -51,12 +51,12 @@ function routes(req: Request, url: URL): Response | Promise<Response> | undefine
   if (url.pathname === "/api/insights") {
     const range = url.searchParams.get("range") ?? "week";
     if (!Object.hasOwn(SPANS, range)) return new Response("Expected range=day, week or month", { status: 400 });
-    persist(); // the counts of the last moments are in it
+    safe("persist", persist)(); // the counts of the last moments are in it (a write that fails is tried again later)
     return Response.json(insights(range as Range), { headers: { "cache-control": "no-store" } });
   }
 
   if (url.pathname === "/api/history") {
-    persist(); // so this week's latest changes are in it
+    safe("persist", persist)(); // so this week's latest changes are in it (a write that fails is tried again later)
     const q = (url.searchParams.get("q") ?? "").trim().slice(0, 100);
     const whole = (v: string | null, or: number) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? n : or; };
     const limit = Math.min(200, Math.max(1, whole(url.searchParams.get("limit"), 60) || 60));
@@ -132,14 +132,24 @@ function sendSoon() {
 
 const needsTick = () => { const now = Date.now(); checkNeeds(now, (s) => needsNow(s, now)); };
 
-// The database gets the change 2 s later, with whatever else changed by then.
+// The database gets the change 2 s later, with whatever else changed by then. A write that
+// fails (sessions.db busy past its short wait) is tried again by itself, a little later each
+// time up to a minute, not only when the next change comes.
 let writeTimer: ReturnType<typeof setTimeout> | undefined;
-function writeSoon() {
+let writeFails = 0;
+function writeSoon(after = 2000) {
   if (writeTimer) return;
   writeTimer = setTimeout(() => {
     writeTimer = undefined;
-    safe("persist", persist)();
-  }, 2000);
+    try {
+      persist();
+      writeFails = 0;
+    } catch (e) {
+      report("persist", e);
+      writeFails++;
+      writeSoon(Math.min(60_000, 2000 * 2 ** writeFails));
+    }
+  }, after);
 }
 
 // A turn that ended is read a moment after its Stop, once the closing message is in the
@@ -237,15 +247,26 @@ export function start() {
     state: () => JSON.stringify(snapshot()),
     stateVersion: () => version,
     routes,
-    startedWords: () => `${sessions.size} sessions from the log`,
+    // How the log was read, so a test can tell a resumed start from one that read the tail again.
+    startedWords: () => `${sessions.size} sessions, the log read ${lastStart === "resumed" ? "from where it stopped" : lastStart === "replayed" ? "from its last part" : "with nothing new"}`,
     // Write everything once more on the way out (the app stops the server on quit).
-    stop: () => { stopFill(); persist(true); savePosition(); db.close(); },
+    // Each step on its own, so one that throws doesn't skip the rest: the rows with where reading
+    // the log stopped, then the write-ahead log folded into sessions.db and the file closed.
+    stop: () => {
+      safe("stopFill", stopFill)();
+      safe("persist", () => persist(true))();
+      safe("closeDatabase", closeDatabase)();
+    },
     start: () => {
       mkdirSync(DIR, { recursive: true, mode: 0o700 });
       safe("pluginKey", makePluginKey)(); // the folder only for you, and this start's plugin key (src/keys.ts)
       openDatabase();
-      safe("loadRecent", loadRecent)(); // the last week, as it was when the server stopped
-      safe("replay", replay)(); // then whatever the hooks wrote since
+      // The last week, as it was when the server stopped, then whatever the hooks wrote since: from
+      // where the rows stop, or from the log's tail if the rows couldn't be read.
+      let loaded = false;
+      safe("loadRecent", () => { loadRecent(); loaded = true; })();
+      // In memory (sessions.db out of use) nothing was loaded, so the tail, whatever file is left.
+      safe("replay", () => replay(loaded && !memoryOnly ? savedPosition() : undefined))();
       for (const s of sessions.values()) safe("hydrate", () => hydrate(s))();
       safe("scanAdvisors", scanAdvisors)(); // which sessions have an advisor on, from their transcripts
       safe("readDesktopSessions", readDesktopSessions)();
@@ -263,6 +284,21 @@ export function start() {
       if (TOKENS) {
         console.log(`${new Date().toISOString()} count tokens on, from ${PROJECTS}`);
         setTimeout(safe("fillTokens", () => fillTokens()), 1500);
+      }
+      // With sessions.db out of use, it's looked at every minute; once it works, the server stops
+      // so the app starts it again from the file. Run by hand, it says so and goes on.
+      if (memoryOnly) {
+        let said = false;
+        setInterval(safe("fileWorksAgain", () => {
+          if (!fileWorksAgain()) return;
+          if (Number(process.env.CSM_PARENT_PID) > 0) {
+            console.error(`${new Date().toISOString()} sessions.db can be used again; restarting to read it`);
+            safe("stopFill", stopFill)(); // the tokens' child goes with it
+            process.exit(4);
+          }
+          if (!said) console.error(`${new Date().toISOString()} sessions.db can be used again; start the server again to use it`);
+          said = true;
+        }), Number(process.env.CSM_DB_RETRY_MS) || 60_000);
       }
       if (CLOUD) {
         console.log(`${new Date().toISOString()} cloud sessions on, from ${CLAUDE_WEB}`);
@@ -287,6 +323,7 @@ export function start() {
         });
       } catch {}
       loadHistory();
+      loadCredits();
       safe("readUsage", readUsage)();
       // Once, a moment after the start: the working times from before counting began (src/db.ts).
       setTimeout(safe("backfillWorked", backfillWorked), 1000);
@@ -319,6 +356,9 @@ export function start() {
   // The usage probe: every 10 minutes at most, and only after something happened here.
   setTimeout(safe("probeUsage", () => probeUsage(STATUS_LINE)), 20_000);
   setInterval(safe("probeUsage", () => probeUsage(STATUS_LINE)), PROBE_EVERY);
+  // Credits, when the week is used up: the same rule, on its own clock (src/usage.ts).
+  setTimeout(safe("probeCredits", probeCredits), 40_000);
+  setInterval(safe("probeCredits", probeCredits), 5 * 60_000);
 }
 
 // `--fill-tokens`: the child that reads the transcripts on disk for tokens (src/tokread.ts), with

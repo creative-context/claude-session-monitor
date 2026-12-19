@@ -8,7 +8,7 @@
 // where reading stopped is lost), so the same turn can be seen twice: `to` is how far time has
 // been counted, and only what comes after it is ever added.
 
-import { type Session, appAsk } from "./state.ts";
+import { type Session, BESIDE_MS, appAsk } from "./state.ts";
 
 export type Worked = {
   to: number; // counted up to here
@@ -129,7 +129,7 @@ export function totalOf(w: Worked | undefined, now: number, working = false) {
 // QUIET_MS with no tool running. A turn still open at the end of the log isn't counted: the
 // live count has it. Broken lines are skipped.
 const QUIET_MS = 2 * 60 * 60 * 1000;
-type Sim = { w: Worked; on: boolean; from: number; wait?: { agent?: string; prev: boolean }; inFlight: number; last: number };
+type Sim = { w: Worked; on: boolean; from: number; wait?: { agent?: string; prev: boolean; tool?: string; at: number }; inFlight: number; last: number };
 export function workedFromLog(texts: string[]): Map<string, Worked> {
   const sims = new Map<string, Sim>();
   const open = (x: Sim, t: number) => { if (!x.on) { x.on = true; x.from = t; } };
@@ -150,21 +150,24 @@ export function workedFromLog(texts: string[]): Map<string, Worked> {
         if (x.wait.prev) open(x, e.t);
         x.wait = undefined;
       }
-      const waitFor = (agent?: string) => { if (!x!.wait) x!.wait = { agent, prev: x!.on }; close(x!, e.t); };
+      const waitFor = (agent?: string, tool?: string) => { if (!x!.wait) x!.wait = { agent, prev: x!.on, tool, at: e.t }; else if (tool) x!.wait.tool = tool; close(x!, e.t); };
+      // A main-agent permission for a known tool: of the results, only that tool's ends it (src/session.ts, waitsOnTool).
+      const onTool = Boolean(x.wait && !x.wait.agent && x.wait.tool);
       switch (e.ev) {
         case "UserPromptSubmit": close(x, x.last); x.wait = undefined; x.inFlight = 0; open(x, e.t); break; // a turn still open ended before it
         case "PreToolUse":
           if (sub || String(e.tool ?? "").startsWith("mcp__ccd_turn__")) break;
           x.inFlight++;
           if (e.tool === "AskUserQuestion" || e.tool === "ExitPlanMode" || appAsk(e.tool, e.x)) waitFor();
-          else { x.wait = undefined; open(x, e.t); }
+          else if (!(onTool && e.t - x.wait!.at < BESIDE_MS)) { x.wait = undefined; open(x, e.t); } // Claude moved on (a denied permission sends nothing for its tool); one started with it doesn't count
           break;
         case "PostToolUse": case "PostToolUseFailure":
           if (sub || String(e.tool ?? "").startsWith("mcp__ccd_turn__")) break;
           x.inFlight = Math.max(0, x.inFlight - 1);
+          if (onTool && e.tool !== x.wait!.tool) break; // another tool beside it finished
           if (x.wait && !x.wait.agent) { x.wait = undefined; open(x, e.t); } // answered or approved
           break;
-        case "PermissionRequest": waitFor(sub ? e.agent : undefined); break;
+        case "PermissionRequest": waitFor(sub ? e.agent : undefined, sub || typeof e.tool !== "string" ? undefined : e.tool); break;
         case "Notification":
           if (e.nt === "permission_prompt" || e.nt === "elicitation_dialog") waitFor(x.wait?.agent);
           break;
