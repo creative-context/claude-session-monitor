@@ -317,7 +317,8 @@ ev(id(38), { ev: "PreToolUse", tool: "Bash", d: "Export the data", t: dueAt - DA
 // do, though the closing has no question. 40: the same, but about an earlier turn. 41: done.
 // 54: what it names is to be done in another session, named in brackets. 56: it only
 // invites the next piece of work. 61: it says to answer in another session, by name.
-// 62–63: they mention more or another, but ask you here.
+// 62–63: they mention more or another, but ask you here. 640–641: they leave the next step to
+// whenever you like: done. 642–643: the same, but leave you a choice: they still ask.
 for (const [n, cat, action, about] of [
   [39, "blocked", "In Settings, turn on the shared folder for the two tasks", "u-last"],
   [40, "blocked", "Approve the old plan", "u-older"],
@@ -328,6 +329,10 @@ for (const [n, cat, action, about] of [
   [61, "blocked", "Answer in the weekday digest session: which day works best", "u-last"],
   [62, "blocked", "Give the OK to push, or ask for more changes", "u-last"],
   [63, "blocked", "Tell it which option you want, or pick another", "u-last"],
+  [640, "blocked", "Cuando gustes, manda la siguiente foto del menú", "u-last"],
+  [641, "blocked", "Whenever you're ready, share the next batch of garden photos", "u-last"],
+  [642, "blocked", "Elige el color del botón cuando quieras", "u-last"],
+  [643, "blocked", "Pick a plan for the backups whenever you're ready", "u-last"],
 ] as const) {
   // 42: a request with no question mark ("dime cuál") that the app read as done.
   const close = n === 42 ? "Revisé las notas. Dime cuál lista ordeno primero." : "Listo, quedó arreglado.";
@@ -1432,6 +1437,10 @@ try {
   check("61 an app note that says to answer in another session, named in words, is that session's", find(s, 61)?.status === "done", find(s, 61));
   check("62 an app note that asks for the OK, or for more changes, still asks", find(s, 62)?.status === "asks", find(s, 62));
   check("63 an app note that asks which option, or another, still asks", find(s, 63)?.status === "asks", find(s, 63));
+  check("640 an app note that leaves the next step to whenever you like is an open offer: done", find(s, 640)?.status === "done", find(s, 640));
+  check("641 the same in English: done", find(s, 641)?.status === "done", find(s, 641));
+  check("642 an app note that leaves you a choice for whenever you like still asks", find(s, 642)?.status === "asks", find(s, 642));
+  check("643 the same in English: still asks", find(s, 643)?.status === "asks", find(s, 643));
   check("64 an app note that starts like a side session's title still asks here", find(s, 64)?.status === "asks", find(s, 64));
   check("66 its own question, beside a link to a session you answered, still asks", find(s, 66)?.status === "asks", find(s, 66));
   check("68 questions listed under a lead-in that relays them are answered there", find(s, 68)?.status === "done", find(s, 68));

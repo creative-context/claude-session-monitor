@@ -102,6 +102,13 @@ export function saysTitle(text: string, title: string): boolean {
 // "Send another file…") is an open offer, like one in the closing message: nothing waits.
 // Only when it starts that way: "Give the OK to push, or ask for more changes" still asks.
 const OPEN_NOTE = /^(paste|send|share|drop|upload)( me| us| it)? (the next|your next|another|any other)\b/i;
+// A note that leaves the next step to whenever you like ("Cuando gustes, manda la siguiente
+// foto del menú", "Whenever you're ready, share the next batch") is an open offer too, as
+// "cuando quieras" is in a closing message. Not one with a question, or one that leaves you a
+// choice: "Elige el color cuando quieras", "Pick a plan whenever you're ready" still ask.
+const INVITE = /\b(cuando (quieras|gustes|te late|estes list[oa]s?)|whenever you|(when|once) you['’]?re ready)\b/;
+const CHOICE = /\b(cual|cuales|which|elige|escoge|decide|decidas|choose|pick|or another|u otr[oa]|o otr[oa])\b/;
+export const openInvite = (text: string) => !text.includes("?") && INVITE.test(fold(text)) && !CHOICE.test(fold(text));
 
 // Whose request the app's note passes on, for a turn whose closing asked nothing of its own: a
 // linked session's, when the closing says that session waits for you and the note names it,
@@ -127,7 +134,7 @@ export function applyAppAsk(s: Session) {
   // restart, which starts from its last event. Read since the restart, it's of its latest
   // message (appAskOf).
   if (s.workFrom != null && a.edge < s.workFrom) return;
-  if (a.text && (pointsElsewhere(s, a.text) || OPEN_NOTE.test(a.text))) return;
+  if (a.text && (pointsElsewhere(s, a.text) || OPEN_NOTE.test(a.text) || openInvite(a.text))) return;
   // The session closed with its next-step box and asked nothing in it: by its own word
   // nothing waits on you, and the app's note doesn't overrule that. A card the note already
   // turned (before a restart, say) goes back to done.
