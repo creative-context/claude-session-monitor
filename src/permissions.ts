@@ -1,9 +1,11 @@
 // Allowing or denying a permission from a session's card. When a session asks for a
 // permission, the plugin's permission hook (plugin/) sends the ask here and holds: the tool's
 // name, what it asks for (the command, the file, the address… as one line), an ID of its own
-// and the subagent's ID, if one asks. While the session shows that wait, its card shows what
-// it asks with Allow and Deny; a click answers the held request, and the session runs or
-// refuses the tool. The app's own dialog stays up the whole time: answered there (or once the
+// and the subagent's ID, if one asks. The ask itself puts the session in the wait, a second
+// after it came if nothing settled it by then: Claude Code runs the plugin's hook before the
+// others, so the permission's own hook line comes only once the plugin lets go of it. While the
+// session shows that wait, its card shows what it asks with Allow and Deny; a click answers the
+// held request, and the session runs or refuses the tool. The app's own dialog stays up the whole time: answered there (or once the
 // session moves on any other way), the held request ends with 410 and the hook leaves the
 // decision to the dialog. All of it lives in memory only, apart from the sessions, so none of
 // it reaches sessions.db; nothing here is ever written to a file or to a log line.
@@ -13,7 +15,8 @@
 //
 // Both need the x-csm header, like /api/answer, and the kit's host check.
 
-import { type Session, sessions, bumpView } from "./state.ts";
+import { type Session, sessions, bump, bumpView } from "./state.ts";
+import { setWaiting, toolOver, wantsPermission } from "./session.ts";
 import { fromPage, fromPlugin, signed } from "./keys.ts";
 import { safe } from "./server-kit.ts";
 import { noteCard } from "./stats.ts";
@@ -21,7 +24,8 @@ import { noteCard } from "./stats.ts";
 const ms = (name: string, fallback: number) => Number(process.env[name]) || fallback; // the tests shorten them
 export const PERMIT_HOLD_MS = ms("CSM_PERMIT_HOLD_MS", 20_000); // how long the mod's request is held
 const HEARD_MS = ms("CSM_PERMIT_HEARD_MS", 25_000); // a mod that asked this recently is still there
-const SHOW_MS = ms("CSM_PERMIT_SHOW_MS", 10_000); // an ask whose session never shows the wait by then is dropped
+const GRACE_MS = ms("CSM_PERMIT_GRACE_MS", 1000); // an ask puts its session in the wait after this: one the Claude app allows by itself is over sooner
+const SHOW_MS = ms("CSM_PERMIT_SHOW_MS", 10_000); // an ask whose session can't show the wait by then (not known yet, closed) is dropped
 const GIVE_UP_MS = ms("CSM_PERMIT_GIVE_UP_MS", 20_000); // a decision no mod picked up by then wasn't sent
 const GONE_MS = 60_000; // a dropped ask's ID answers 410 this long, for a round already on its way
 
@@ -80,6 +84,9 @@ function noted(a: Ask) {
 
 function drop(a: Ask, now: number) {
   noted(a);
+  // Settled elsewhere: the plugin now lets its hook line through, too late to mean anything (src/session.ts).
+  const s = sessions.get(a.sid);
+  if (s && a.seen && a.state === "held" && !a.agent && !waits(s)) s.passed = { tool: a.tool, at: now };
   if (a.waiter) end(a, a.waiter, none(410));
   clearTimeout(a.timer);
   const rest = (asks.get(a.sid) ?? []).filter((x) => x !== a);
@@ -99,7 +106,8 @@ function hand(a: Ask) {
 // Ends what's settled, in the same pass as the event that settled it (server.ts runs it on
 // every change) and on the 3 s tick: an ask whose session showed the wait and left it (the
 // tool ran or failed, the turn stopped, a new prompt, it ended or was archived), one whose
-// session never showed the wait in time, and one whose mod stopped asking.
+// session never showed the wait in time, and one whose mod stopped asking. It also puts a
+// session in the wait its ask is for (GRACE_MS).
 let checking = false;
 export function checkPermits(now = Date.now()) {
   if (checking) return;
@@ -107,8 +115,21 @@ export function checkPermits(now = Date.now()) {
   try {
     let changed = false;
     for (const [sid, list] of [...asks]) {
-      const inWait = waits(sessions.get(sid));
+      const s = sessions.get(sid);
+      let inWait = waits(s);
       for (const a of [...list]) {
+        if (!inWait && !a.seen && s && now - a.at >= GRACE_MS && a.state === "held" && asking(a, now)) {
+          if (toolOver(s, a.tool, a.agent, a.at)) { // it ran already: nothing to ask you
+            drop(a, now);
+            changed = true;
+            continue;
+          }
+          if (!s.archived && s.status !== "waiting" && s.status !== "ended") {
+            setWaiting(s, "permission", wantsPermission(a.tool), a.at, a.agent, a.agent ? undefined : a.tool);
+            bump(s);
+            inWait = true;
+          }
+        }
         if (inWait) a.seen = true;
         const settled = inWait
           ? a.state === "held" && !asking(a, now)
@@ -193,6 +214,7 @@ async function hold(req: Request, sid: string): Promise<Response> {
     };
     asks.set(sid, [...(asks.get(sid) ?? []), a]);
     console.log(`Permission ask for ${short(sid)} (${a.tool}${a.agent ? ", a subagent" : ""}): the plugin hands it to the card.`);
+    later(GRACE_MS + 20, () => checkPermits()); // its session shows the wait
     later(SHOW_MS + 50, () => checkPermits()); // dropped if its session never shows the wait
     if (sessions.has(sid)) bumpView();
   }

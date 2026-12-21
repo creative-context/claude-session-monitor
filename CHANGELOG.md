@@ -2,6 +2,8 @@
 
 ## 0.14.0
 
+- A session waiting for a permission shows what it asks, with Allow and Deny, about a second after it asks. Before, the card often came 10 seconds late, with "Wants permission to use Bash" and no buttons: Claude Code runs the plugin before it tells the app about the permission, so each waited for the other until the app gave up. One the Claude app allows by itself in that second never turns the card.
+- A permission you answered in the session's own dialog no longer turns its card back to Needs you when its notice comes late, even after the turn ended.
 - A session whose turn only offers the next step for whenever you like, such as "share the next batch whenever you're ready", no longer needs you when the Claude app's summary of that turn names that step as something for you to do. The card turns Done, as it does when the closing message itself says it. A summary that leaves you a choice ("pick a plan whenever you're ready") still needs you.
 - A closing that ends on numbered choices under a question ("Which should I do?" and three options, the last one saying "Tell me which") asks that question, and keeps needing you. Before, the card took the request inside the last choice as the question, and since it had no question mark, the Claude app's note that the turn was ready for review turned the card to Done.
 - A scheduled task shows the model its runs start on, such as Opus 5.5, in its footer next to its folder. The Claude app has begun to save a model with each task; a task without one shows none.

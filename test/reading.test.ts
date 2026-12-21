@@ -793,6 +793,30 @@ describe("a permission wait", () => {
     expect(shown(sid)).toEqual(["working", undefined]);
   });
 
+  test("denied, and the same tool asks again at once: it waits again", () => {
+    const sid = "perm-again";
+    ev(sid, 0, { ev: "UserPromptSubmit", prompt: "Sort the made-up photos" });
+    ev(sid, 10, { ev: "PreToolUse", tool: "Bash", d: "mv a b" });
+    ev(sid, 20, { ev: "PermissionRequest", tool: "Bash" });
+    ev(sid, 5020, { ev: "PreToolUse", tool: "Bash", d: "cp a b" });
+    expect(shown(sid)).toEqual(["working", undefined]);
+    ev(sid, 5030, { ev: "PermissionRequest", tool: "Bash" });
+    expect(shown(sid)).toEqual(["waiting", "permission"]);
+  });
+
+  test("a request whose tool ran already, or whose turn is over, is late: it changes nothing", () => {
+    const sid = "perm-late";
+    ev(sid, 0, { ev: "UserPromptSubmit", prompt: "Sort the made-up photos" });
+    ev(sid, 10, { ev: "PreToolUse", tool: "Bash", d: "mv a b" });
+    ev(sid, 3000, { ev: "PostToolUse", tool: "Bash" });
+    ev(sid, 3010, { ev: "PermissionRequest", tool: "Bash" });
+    expect(shown(sid)).toEqual(["working", undefined]);
+    ev(sid, 3020, { ev: "PreToolUse", tool: "Read", d: "/made-up/a.md" });
+    ev(sid, 3500, { ev: "Stop" });
+    ev(sid, 3600, { ev: "PermissionRequest", tool: "Read" });
+    expect(shown(sid)[0]).toBe("done");
+  });
+
   test("a denied tool's failure ends it", () => {
     const sid = "perm-denied";
     ev(sid, 0, { ev: "UserPromptSubmit", prompt: "Clean the made-up builds" });

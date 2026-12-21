@@ -79,6 +79,41 @@ export function resumeAfterAgent(s: Session, e: Ev) {
   if (prev === "done") s.classified = false; // read again how its turn ended
 }
 
+// The calls of each tool running now, from their starts and results. A permission the plugin
+// holds for the card gets its hook line only once the plugin lets go of it, which can be after
+// the tool ran or its turn ended: late, it would put a session that moved on back to waiting.
+const callKey = (tool: string, agent?: string) => `${agent ?? ""} ${tool}`;
+function trackTools(s: Session, e: Ev) {
+  const calls = (s.calls ??= new Map());
+  if (e.ev === "UserPromptSubmit" || e.ev === "Stop" || e.ev === "SessionEnd") {
+    // The turn is over: none of the main agent's tools runs, even one stopped with no result.
+    // A new prompt also forgets the subagents' that are over.
+    for (const [k, c] of calls) {
+      const main = k.startsWith(" ");
+      if (e.ev === "SessionEnd" || (e.ev === "UserPromptSubmit" && !main && !c.n)) calls.delete(k);
+      else if (main && c.n) Object.assign(c, { n: 0, end: e.t });
+    }
+    return;
+  }
+  if (!e.tool) return;
+  const key = callKey(e.tool, e.agent);
+  const c = calls.get(key);
+  if (e.ev === "PreToolUse") calls.set(key, { n: (c?.n ?? 0) + 1, end: c?.end ?? 0 });
+  else if ((e.ev === "PostToolUse" || e.ev === "PostToolUseFailure") && c) Object.assign(c, { n: Math.max(0, c.n - 1), end: e.t });
+}
+// Whether the tool a permission is for was over since then: its last call ended, and none runs.
+// Not known (no call of it was seen) is no.
+export function toolOver(s: Session, tool: string, agent: string | undefined, since: number): boolean {
+  const c = s.calls?.get(callKey(tool, agent));
+  return !!c && c.n === 0 && c.end >= since;
+}
+const LATE_MS = 5000; // how long after the plugin let go of a settled permission its line may still come
+const lateRequest = (s: Session, e: Ev) =>
+  !!e.tool && (toolOver(s, e.tool, e.agent, 0) || (!e.agent && s.passed?.tool === e.tool && e.t - s.passed.at < LATE_MS));
+
+// What the card says of a permission, from its hook line or from the plugin's ask (src/permissions.ts).
+export const wantsPermission = (tool?: string) => (tool ? `Wants permission to use ${tool}` : "Wants permission");
+
 export function applyPlan(plan: Step[] | undefined, x: any): Step[] | undefined {
   if (!x) return plan;
   if (Array.isArray(x.items)) {
@@ -365,6 +400,13 @@ export function apply(e: Ev) {
     resumeAfterAgent(s, e);
   } else s.lastMain = Math.max(s.lastMain, e.t);
 
+  // Claude moved on from a permission with no result for its tool, as after one you denied.
+  if (e.ev === "PreToolUse" && !fromSubagent && waitsOnTool(s) && e.t - (s.waitAt ?? 0) >= BESIDE_MS) {
+    const c = s.calls?.get(callKey(s.waitTool!));
+    if (c) Object.assign(c, { n: 0, end: e.t });
+  }
+  trackTools(s, e);
+
   switch (e.ev) {
     case "SessionStart":
       if (s.status === "ended") setStatus(s, "idle", e.t);
@@ -449,7 +491,8 @@ export function apply(e: Ev) {
       break;
 
     case "PermissionRequest":
-      setWaiting(s, "permission", e.tool ? `Wants permission to use ${e.tool}` : "Wants permission", e.t, e.agent, e.agent ? undefined : e.tool);
+      if (lateRequest(s, e)) break; // settled before its line came
+      setWaiting(s, "permission", wantsPermission(e.tool), e.t, e.agent, e.agent ? undefined : e.tool);
       break;
 
     case "Notification":

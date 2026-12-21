@@ -70,6 +70,9 @@ export type Session = {
   waitAgent?: string; // the subagent whose permission request it waits on, if it's one
   waitPrev?: Status; // what it was doing before it started waiting
   waitTool?: string; // the main agent's tool a permission wait is for, as its request named it (in memory only)
+  // Each tool's calls running now, by "agent tool", and when the last one was over (trackTools). In memory only.
+  calls?: Map<string, { n: number; end: number }>;
+  passed?: { tool: string; at: number }; // the main agent's tool of the last permission the plugin held that was settled elsewhere. In memory only
   waitAt?: number; // when that wait began, to tell a tool started beside it from Claude moving on (in memory only)
   prompt?: string;
   recap?: string;

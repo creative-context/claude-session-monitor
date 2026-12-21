@@ -1563,11 +1563,12 @@ try {
     // 170 allowed after a few rounds; 171 denied; 172 answered in the dialog; 173 a long command
     // on several lines; 174 waits with no mod; 175's mod stops asking; 176's mod is between
     // rounds at the click and never comes back; 177's decision is handed over but its session
-    // still waits; 178's ask comes before its session is known; 179's session never shows the
-    // wait; 180 has two asks at once (parallel subagents); 181's ask is asked twice.
+    // still waits; 178's ask comes before its session is known; 179's session is
+    // closed, so it can't show the wait; 180 has two asks at once (parallel subagents); 181's ask is asked twice.
     for (const n of [170, 171, 172, 173, 174, 175, 176, 177, 180, 181]) waitOn(n, n === 180 ? "Write" : "Bash");
     at(179, { ev: "UserPromptSubmit", prompt: "Task 179" });
     at(179, { ev: "PreToolUse", tool: "Read", d: "Step 179" });
+    at(179, { ev: "SessionEnd" });
     let list = await until((l) => [170, 171, 172, 173, 174, 175, 176, 177, 180, 181].every((n) => find(l, n)?.status === "waiting"));
     check("permit: with no mod asking, a permission wait has no permit and needs you", !find(list, 174)?.permit && find(list, 174)?.needsYou === true && !find(list, 4)?.permit, find(list, 174));
 
@@ -1671,7 +1672,7 @@ try {
     check("permit: when the session moves on, every ask it held ends with 410", h180a.status === 410 && h180b.status === 410, [h180a, h180b]);
 
     // After the timers: 175's mod stopped asking; 176's decision was never picked up; 177's
-    // session keeps waiting after its allow (and stays sent); 179's session never showed the wait.
+    // session keeps waiting after its allow (and stays sent); 179's session was closed.
     await settled(h179, 5000);
     list = await until((l) => !find(l, 175)?.permit && find(l, 176)?.permit?.state === "failed", 6000);
     check("permit: a mod that stops asking takes the permit with it", find(list, 175)?.status === "waiting" && !find(list, 175)?.permit && find(list, 175)?.needsYou === true, find(list, 175));
@@ -1680,7 +1681,7 @@ try {
     await Bun.sleep(4000); // well past the old 3 s window
     list = await state();
     check("permit: handed over while the session keeps waiting, it stays sent and doesn't need you", find(list, 177)?.permit?.state === "sent" && find(list, 177)?.needsYou === false, find(list, 177));
-    check("permit: an ask whose session never shows the wait ends with 410", h179.status === 410, h179);
+    check("permit: an ask whose session is closed ends with 410", h179.status === 410, h179);
     check("permit: a dropped ask asked again gets 410", (await papi(id(179), { id: "p179", tool: "Read", what: "/work/plots/beds.md" })).status === 410);
     at(176, { ev: "PostToolUse", tool: "Bash" });
     list = await until((l) => !find(l, 176)?.permit);
@@ -1688,6 +1689,66 @@ try {
     at(177, { ev: "PostToolUse", tool: "Bash" });
     list = await until((l) => !find(l, 177)?.permit);
     check("permit: a sent one goes once the session moves on", find(list, 177)?.status === "working" && !find(list, 177)?.permit, find(list, 177));
+
+    // Claude Code runs the plugin's hook before the others, so a permission's own hook line comes
+    // only once the plugin lets go of the ask. 183: no line at all, allowed from the card. 184: a
+    // tool the Claude app allowed by itself in no time. 185: answered in the dialog, its turn
+    // over. 186: denied in the dialog, Claude moved on. 187: a real one, after an earlier call of
+    // its tool. 188: a subagent's.
+    const begin = (n: number, tool: string, x: Record<string, unknown> = {}) => {
+      at(n, { ev: "UserPromptSubmit", prompt: `Task ${n}` });
+      at(n, { ev: "PreToolUse", tool, d: `Step ${n}`, ...x });
+    };
+    for (const n of [183, 185, 186]) begin(n, "Bash");
+    begin(184, "Read");
+    begin(187, "Bash");
+    at(187, { ev: "PostToolUse", tool: "Bash" });
+    at(187, { ev: "PreToolUse", tool: "Bash", d: "Step 187, again" });
+    begin(188, "WebFetch", { agent: "agent-188" });
+    const h183 = holdPermit(183, { id: "p183", tool: "Bash", what: "make seeds" });
+    const h184 = holdPermit(184, { id: "p184", tool: "Read", what: "/work/plots/rows.md" });
+    const h185 = holdPermit(185, { id: "p185", tool: "Bash", what: "make water" });
+    const h186 = holdPermit(186, { id: "p186", tool: "Bash", what: "make weeds" });
+    const h187 = holdPermit(187, { id: "p187", tool: "Bash", what: "make compost" });
+    const h188 = holdPermit(188, { id: "p188", tool: "WebFetch", what: "https://example.invalid/bulbs", agent: "agent-188" });
+    await Bun.sleep(150);
+    at(184, { ev: "PostToolUse", tool: "Read" });
+    let flashed = false;
+    list = await until((l) => {
+      if (find(l, 184)?.status === "waiting") flashed = true;
+      return [183, 185, 186, 187, 188].every((n) => !!find(l, n)?.permit);
+    }, 2500); // sooner than an ask is dropped
+    check("permit: 183 the ask alone puts the session in the wait, with Allow and Deny", find(list, 183)?.status === "waiting" && find(list, 183)?.needsYou === true &&
+      find(list, 183)?.wait === "Wants permission to use Bash" && find(list, 183)?.permit?.what === "make seeds" && find(list, 183)?.permit?.state === "held", find(list, 183));
+    check("permit: 187 the same after an earlier call of its tool; 188 for a subagent's", [187, 188].every((n) => find(list, n)?.status === "waiting" && !!find(list, n)?.permit), [find(list, 187), find(list, 188)]);
+    await Bun.sleep(3500); // past the time an ask with no wait is dropped
+    list = await state();
+    check("permit: 183 keeps Allow and Deny while it waits", find(list, 183)?.permit?.id === "p183" && h183.status === 0, [find(list, 183)?.permit, h183]);
+    check("permit: 183 allowed", (await decide(183, "p183", true)).status === 204);
+    await settled(h183);
+    at(183, { ev: "PostToolUse", tool: "Bash" });
+    at(185, { ev: "PostToolUse", tool: "Bash" });
+    at(185, { ev: "Stop" });
+    at(186, { ev: "PreToolUse", tool: "Grep", d: "Look at the beds" });
+    at(188, { ev: "PostToolUse", tool: "WebFetch", agent: "agent-188" });
+    await Promise.all([h184, h185, h186, h188].map((h) => settled(h, 3000)));
+    check("permit: 183's held request gets the allow", h183.decision === "allow", h183);
+    check("permit: 184 allowed by the app itself never needs you, and its ask ends with 410", !flashed && h184.status === 410, [flashed, h184]);
+    check("permit: 185, 186 and 188 settled in the dialog end with 410", [h185, h186, h188].every((h) => h.status === 410), [h185, h186, h188]);
+    // Now that the plugin let go, their hook lines come, late.
+    at(184, { ev: "PermissionRequest", tool: "Read" });
+    at(185, { ev: "PermissionRequest", tool: "Bash" });
+    at(186, { ev: "PermissionRequest", tool: "Bash" });
+    at(188, { ev: "PermissionRequest", tool: "WebFetch", agent: "agent-188" });
+    await Bun.sleep(1200);
+    list = await state();
+    check("permit: a hook line that comes after its permission was settled changes nothing", find(list, 183)?.status === "working" && find(list, 184)?.status === "working" &&
+      find(list, 185)?.status === "done" && find(list, 186)?.status === "working" && find(list, 188)?.status === "working", [183, 184, 185, 186, 188].map((n) => find(list, n)?.status));
+    // 187's plugin gives up: its line is on time, and the session still waits.
+    at(187, { ev: "PermissionRequest", tool: "Bash" });
+    await Bun.sleep(800);
+    list = await state();
+    check("permit: a hook line of one still open keeps the wait", find(list, 187)?.status === "waiting" && find(list, 187)?.needsYou === true, find(list, 187));
     quit.abort();
   }
 
@@ -1765,6 +1826,8 @@ try {
     s = await state();
     check("pin: new activity keeps the pin", find(s, 5)?.pinned === true, find(s, 5));
     const h = await history();
+    // 991 is the oldest, on the second page of 200.
+    h.sessions.push(...(await (await fetch(`http://127.0.0.1:${PORT}/api/history?limit=200&offset=200`)).json()).sessions);
     check("pin: History's rows carry it", h.sessions.find((x: any) => x.sid === id(5))?.pinned === true && h.sessions.find((x: any) => x.sid === id(991))?.pinned === true
       && !("pinned" in (h.sessions.find((x: any) => x.sid === id(13)) ?? {})), h.sessions.filter((x: any) => x.pinned).map((x: any) => x.sid));
     const only = await (await fetch(`http://127.0.0.1:${PORT}/api/history?limit=200&pinned=1`)).json();
