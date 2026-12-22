@@ -90,6 +90,7 @@ export type Session = {
   classified?: boolean;
   outcome?: "done" | "asks" | "error";
   askText?: string; // the question its closing message ends on
+  reminds?: boolean; // its closing only reminds you of what you put off (LastTurn's reminder). In memory only, read again when needed
   errorText?: string;
   hydrated?: boolean; // plan and last recap already read from the transcript
   // From the desktop app's own session file, when there is one

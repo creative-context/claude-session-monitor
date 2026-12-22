@@ -2,7 +2,7 @@
 // and when it does, is the question this session's own or another session's that it passes on?
 // Run with `bun test`. Every text here is made up.
 import { expect, test } from "bun:test";
-import { classifyClosing, namesIn, unlinked, type Other } from "../closing.ts";
+import { acknowledges, classifyClosing, namesIn, unlinked, type Other } from "../closing.ts";
 
 const DRAFT = "local_5d1e7a20-3b4c-4d5e-8f60-718293a4b5c6";
 const BILLING = "local_1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
@@ -274,4 +274,12 @@ const asks = rows.filter(([, r]) => r.is === "asks").length;
 test(`the table holds both kinds (${asks} asks, ${rows.length - asks} not)`, () => {
   expect(asks).toBeGreaterThan(20);
   expect(rows.length - asks).toBeGreaterThan(20);
+});
+
+test("a prompt that is just an ok, or puts it off", () => {
+  for (const p of ["ok", "OK!", "Ok, gracias.", "Perfecto, muchas gracias", "Got it, thanks", "👍", "👍🏽"]) expect([p, acknowledges(p)]).toEqual([p, "ok"]);
+  for (const p of ["Todavía no", "todavia no, gracias", "ok, luego vemos", "Not yet", "Maybe later", "Por ahora no."]) expect([p, acknowledges(p)]).toEqual([p, "later"]);
+  // They ask for something, answer something or say you did it.
+  for (const p of ["", "sí", "no", "ok?", "ok, hazlo", "ok pero en azul", "listo", "done", "mañana", "la segunda", "okra", "not yet the red one", "go ahead"])
+    expect([p, acknowledges(p)]).toEqual([p, undefined]);
 });

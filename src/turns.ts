@@ -2,7 +2,7 @@
 
 import { existsSync, statSync } from "node:fs";
 import { basename } from "node:path";
-import { classifyClosing, namesIn, type Other } from "../closing.ts";
+import { acknowledges, classifyClosing, namesIn, type Other } from "../closing.ts";
 import { type Session, sessions, bump, localToCli, appTitles } from "./state.ts";
 import { fastOf, modelOf, setStatus } from "./session.ts";
 import { readRange } from "./log.ts";
@@ -11,7 +11,7 @@ import { APP_SUMMARY_WAIT_MS, appWaits, applyAppAsk, hasAppFile, noteRelays, rel
 import { sameQuestion } from "./answers.ts";
 import { activeAgents, scanCommands } from "./agents.ts";
 import { pendingReminders } from "./tasks.ts";
-import { noteTurn } from "./stats.ts";
+import { moveTurn, noteTurn } from "./stats.ts";
 
 export function isClaudeProcess(pid: number): boolean {
   const r = Bun.spawnSync(["ps", "-o", "comm=", "-p", String(pid)]);
@@ -68,13 +68,49 @@ export function checkProcesses() {
 // model: the model of that last reply, for a session in a terminal (the app's file says it otherwise).
 // fast: whether that reply ran in fast mode, when it says.
 // code: an API error's own name (such as rate_limit or overloaded_error), for Insights.
-export type LastTurn = { kind: "interrupted" | "error" | "text" | "none"; text?: string; ended?: boolean; model?: string; fast?: boolean; code?: string };
+// reminder: a closing that asks nothing new, only reminds you of what's still open (remindsOnly).
+export type LastTurn = { reminder?: boolean; kind: "interrupted" | "error" | "text" | "none"; text?: string; ended?: boolean; model?: string; fast?: boolean; code?: string };
 
 export const textOf = (row: any): string => {
   const c = row.message?.content;
   return typeof c === "string" ? c
     : Array.isArray(c) ? c.filter((b: any) => b?.type === "text").map((b: any) => b.text ?? "").join("\n") : "";
 };
+
+// Whether the reply at line i only reminds you of what you left for later: you wrote just an
+// "ok" or a "not yet", it answered without using a tool, and it has no question. What it then
+// says waits for you ("the pots stay unpainted until you pick a color") you already know. Your
+// "ok" isn't one when it answers a question, as a yes: what the session needs next is new.
+function remindsOnly(lines: string[], i: number, first: number): boolean {
+  let prompt: string | undefined;
+  for (; i >= first; i--) {
+    let row: any;
+    try {
+      row = JSON.parse(lines[i]);
+    } catch {
+      continue;
+    }
+    if (row.isSidechain || row.isMeta || (row.type !== "user" && row.type !== "assistant")) continue;
+    const blocks: any[] = Array.isArray(row.message?.content) ? row.message.content : [];
+    const text = textOf(row).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
+    if (prompt === undefined) {
+      if (blocks.some((b) => b?.type === "tool_use" || b?.type === "tool_result")) return false;
+      if (row.type === "assistant") {
+        if (text.includes("?")) return false;
+        continue;
+      }
+      const kind = acknowledges(text);
+      if (kind !== "ok") return kind === "later";
+      prompt = text;
+    } else {
+      // The turn before: its closing message, and its next-step box, which comes before it.
+      if (row.type === "user" && text && !blocks.some((b) => b?.type === "tool_result")) return true;
+      if (row.type !== "assistant") continue;
+      if (text.includes("?") || blocks.some((b) => b?.type === "tool_use" && b.input?.ask)) return false;
+    }
+  }
+  return false; // its start isn't in what was read: not known
+}
 
 export function readLastTurn(tp: string): LastTurn {
   const size = statSync(tp).size;
@@ -102,7 +138,7 @@ export function readLastTurn(tp: string): LastTurn {
     if (row.isApiErrorMessage) return { kind: "error", text: text || row.error || "API error", code: typeof row.error === "string" ? row.error.slice(0, 40) : undefined };
     const model = modelOf(row);
     const fast = fastOf(row);
-    return text ? { kind: "text", text, ended, model, fast } : { kind: "none", ended, model, fast };
+    return text ? { kind: "text", text, ended, model, fast, reminder: remindsOnly(lines, i, from > 0 ? 1 : 0) } : { kind: "none", ended, model, fast };
   }
   return { kind: "none" };
 }
@@ -140,7 +176,7 @@ function relinkLate(s: Session) {
   if (!late?.length) return;
   for (const l of late) l.known = true;
   const last: LastTurn = s.tp && existsSync(s.tp) ? readLastTurn(s.tp) : { kind: "none" };
-  if (last.kind !== "text") return;
+  if (last.kind !== "text" || last.reminder) return;
   const c = classifyClosing(last.text!, ...closingContext(s));
   s.relays = c.relays;
   if (s.ask || s.relayed?.length) return; // the next-step box's question is its own
@@ -245,6 +281,16 @@ export function checkHandoffs() {
   }
 }
 
+// A card that asked you is done after all: nothing in its turn waits on you.
+export function settle(s: Session) {
+  s.outcome = "done";
+  moveTurn(s, "asks", "done");
+  s.askText = undefined;
+  s.relayed = undefined;
+  s.handoff = undefined;
+  bump(s);
+}
+
 // After a restart the log resumes where it stopped, so a turn read before isn't read again,
 // and which sessions it passes on isn't saved. For each session still asking you, read its
 // closing once more for that: the one place the same question shows is the session it's from.
@@ -254,6 +300,11 @@ export function relinkRelays() {
     if (s.status !== "done" || s.outcome !== "asks" || s.relays || !s.tp || !existsSync(s.tp)) continue;
     const last = readLastTurn(s.tp);
     if (last.kind !== "text") continue;
+    s.reminds = Boolean(last.reminder);
+    if (last.reminder && !s.ask) {
+      settle(s);
+      continue;
+    }
     const c = classifyClosing(last.text!, ...closingContext(s));
     s.relays = c.relays;
     s.relayLinks = linksOf(c);
@@ -278,7 +329,7 @@ export function classifyTurn(s: Session) {
   // A request without a question mark is a guess, and the Claude app's summary of the turn
   // can say it's done. For a session the app knows, wait a few seconds for that summary
   // (desktop.ts watches its file), so a wrong guess never sounds or badges first.
-  const guess = !s.ask && closing?.ask && !(closing.askText ?? "").includes("?");
+  const guess = !s.ask && !last.reminder && closing?.ask && !(closing.askText ?? "").includes("?");
   const summaryIn = s.appAsk && s.appAsk.edge >= s.since - 10_000;
   if (guess && !summaryIn && hasAppFile(s.sid) && Date.now() - s.since < 800 + APP_SUMMARY_WAIT_MS) return;
   s.classified = true;
@@ -296,6 +347,7 @@ export function classifyTurn(s: Session) {
 
 // How the turn ended, from its closing and its next-step box.
 function readVerdict(s: Session, last: LastTurn, closing: ReturnType<typeof classifyClosing> | undefined) {
+  s.reminds = Boolean(last.reminder);
   s.relays = closing?.relays;
   s.relayLinks = linksOf(closing);
   // Only when the turn asks nothing of its own: the question then came from the app's note.
@@ -308,7 +360,7 @@ function readVerdict(s: Session, last: LastTurn, closing: ReturnType<typeof clas
   } else if (s.ask) {
     s.outcome = "asks"; // the question in the app's next-step box
     s.handoff = handoffFor(s, s.ask);
-  } else if (closing?.ask) {
+  } else if (closing?.ask && !last.reminder) {
     s.outcome = "asks";
     s.askText = closing.askText;
     s.relayed = closing.relayed;

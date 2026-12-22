@@ -346,6 +346,38 @@ for (const [n, cat, action, about] of [
     postTurnSummary: { status_category: cat, status_detail: "Some detail", needs_action: action, summarizes_uuid: about },
   }));
 }
+// 644–651. You wrote just an "ok" or a "not yet", and the reply only reminds you of what waits.
+// 644: "Todavía no" to its question. 645: "ok" to a reminder, after a note the app put before
+// it. 651: in a terminal, with no app file. All done, though the app's note says to act. These
+// still ask: 646, an "ok" that says yes to a question, 650, to its next-step box's; 647, whose
+// turn did something; 648, whose reply has a question; 649, a prompt that says more than "ok".
+{
+  const box = (name: string, input: object) => ({ type: "assistant", message: { content: [{ type: "tool_use", name, input }] } });
+  const result = { type: "user", message: { content: [{ type: "tool_result", content: "ok" }] } };
+  const asks = said("Las macetas ya están listas. ¿Las pinto hoy?");
+  const tells = said("Las macetas ya están listas. Para pintarlas, dime el color.");
+  const reminds = said("Va. Las macetas se quedan sin pintar hasta que me digas el color.");
+  for (const [n, before, prompt, reply] of [
+    [644, [asks], "Todavía no", [reminds]],
+    [645, [tells], [{ type: "text", text: "<system-reminder>\nMade-up note. Is it read?\n</system-reminder>" }, { type: "text", text: "ok" }], [reminds]],
+    [646, [asks], "ok", [reminds]],
+    [647, [tells], "ok", [box("Read", { file_path: "/tmp/demo/pots.md" }), result, reminds]],
+    [648, [tells], "gracias", [said("De nada. ¿De qué color las pinto? Dime cuál.")]],
+    [649, [tells], "ok, pero lija las grandes", [reminds]],
+    [650, [box("mcp__ccd_turn__wrap_up", { recap: "The pots are ready.", ask: "Paint them today?" }), result, said("Las macetas ya están listas.")], "ok", [reminds]],
+    [651, [asks], "Not yet, thanks!", [said("Fine. The pots stay as they are. Let me know which color.")]],
+  ] as [number, object[], string | object[], object[]][]) {
+    const tp = transcript(`t${n}.jsonl`, [{ type: "user", message: { content: "Get the pots ready" } }, ...before, { type: "user", message: { content: prompt } }, ...reply]);
+    const stop = Date.now() - 20_000 + n;
+    ev(id(n), { ev: "UserPromptSubmit", prompt: "ok", tp, t: stop - 5000 });
+    ev(id(n), { ev: "Stop", tp, t: stop });
+    if (n !== 651) writeFileSync(join(appDir, `local_pots${n}.json`), JSON.stringify({
+      cliSessionId: id(n), title: `Pots ${n}`, originCwd: "/tmp/demo", createdAt: stop - 60_000, lastActivityAt: stop,
+      lastTurnEdgeAt: stop, lastAssistantUuid: "u-last",
+      postTurnSummary: { status_category: "blocked", status_detail: "Some detail", needs_action: "Say which color the pots get", summarizes_uuid: "u-last" },
+    }));
+  }
+}
 const stop611 = Date.now() - 0.3 * HOUR; // 611's turn end, for its note after the restart
 // 600–610. The app's note and how long a question waits. 600: a request without a question
 // mark that only says what a new item will wait for, in a turn the app read as ready for your
@@ -1441,6 +1473,10 @@ try {
   check("641 the same in English: done", find(s, 641)?.status === "done", find(s, 641));
   check("642 an app note that leaves you a choice for whenever you like still asks", find(s, 642)?.status === "asks", find(s, 642));
   check("643 the same in English: still asks", find(s, 643)?.status === "asks", find(s, 643));
+  check("644, 645 and 651 a reminder of what you put off is done, whatever the app's note says", [644, 645, 651].every((n) => find(s, n)?.status === "done" && find(s, n)?.needsYou === false),
+    [644, 645, 651].map((n) => [find(s, n)?.status, find(s, n)?.ask]));
+  check("646 to 650 an ok that says yes, a turn that did something, a question or a longer prompt still ask",
+    [646, 647, 648, 649, 650].every((n) => find(s, n)?.status === "asks" && find(s, n)?.needsYou === true), [646, 647, 648, 649, 650].map((n) => [find(s, n)?.status, find(s, n)?.ask]));
   check("64 an app note that starts like a side session's title still asks here", find(s, 64)?.status === "asks", find(s, 64));
   check("66 its own question, beside a link to a session you answered, still asks", find(s, 66)?.status === "asks", find(s, 66));
   check("68 questions listed under a lead-in that relays them are answered there", find(s, 68)?.status === "done", find(s, 68));
@@ -1989,6 +2025,12 @@ try {
     writeSync(fd, Buffer.from(same), 0, same.length, at);
     closeSync(fd);
   }
+  {
+    // 644 as a version from before the reminder rule left it: asking what the app's note says.
+    const db = new Database(join(dir, "sessions.db"));
+    db.query("UPDATE sessions SET outcome = 'asks', ask = 'Say which color the pots get' WHERE sid = ?").run(id(644));
+    db.close();
+  }
   rmSync(tp195); // so after the restart, 195's advisor can only come from sessions.db
   server = start();
   s = await state();
@@ -2013,6 +2055,8 @@ try {
   check("744 after a restart, the session it sent you to started meanwhile: done", find(s, 744)?.status === "done" && find(s, 744)?.needsYou === false, find(s, 744));
   check("740 and 742 after a restart, still done", [740, 742].every((n) => find(s, n)?.status === "done" && find(s, n)?.needsYou === false),
     [740, 742].map((n) => [n, find(s, n)?.status]));
+  check("644 a card an older version left asking is done after a restart, and 645 still is; 646 still asks",
+    [644, 645].every((n) => find(s, n)?.status === "done" && find(s, n)?.needsYou === false) && find(s, 646)?.status === "asks", [644, 645, 646].map((n) => [find(s, n)?.status, find(s, n)?.ask]));
   check("724 after a restart, the step handed to Loom stays done", find(s, 724)?.status === "done" && find(s, 724)?.needsYou === false, find(s, 724));
   {
     const db = new Database(join(dir, "sessions.db"), { readonly: true });

@@ -7,7 +7,7 @@ import { fold, nameWords, relayTargets } from "../closing.ts";
 import { APP_SESSIONS, PROJECTS, WEEK_MS } from "./config.ts";
 import { type Session, type Task, tasks, taskChanged, sessions, bump, localToCli, appTitles } from "./state.ts";
 import { hydrate } from "./session.ts";
-import { closingContext, handoffFor } from "./turns.ts";
+import { closingContext, handoffFor, readLastTurn, settle } from "./turns.ts";
 import { db, refreshSearch, rowOf } from "./db.ts";
 import { readTasks } from "./tasks.ts";
 import { moveTurn } from "./stats.ts";
@@ -124,6 +124,9 @@ export function noteRelays(s: Session, text: string): string[] {
   return [...new Set([...named, ...relayTargets(text, ...closingContext(s))])];
 }
 
+// Whether its last closing only reminds you (readLastTurn): kept from the turn's end, read once after a restart.
+const remindsYou = (s: Session) => (s.reminds ??= Boolean(s.tp && existsSync(s.tp) && readLastTurn(s.tp).reminder));
+
 export function applyAppAsk(s: Session) {
   const a = s.appAsk;
   // A closed session keeps how its last turn ended (src/session.ts setStatus), and the note can
@@ -138,15 +141,9 @@ export function applyAppAsk(s: Session) {
   // The session closed with its next-step box and asked nothing in it: by its own word
   // nothing waits on you, and the app's note doesn't overrule that. A card the note already
   // turned (before a restart, say) goes back to done.
-  if (a.text && s.recap && !s.ask) {
-    if (s.outcome === "asks" && s.askText === a.text) {
-      s.outcome = "done";
-      moveTurn(s, "asks", "done");
-      s.askText = undefined;
-      s.relayed = undefined;
-      s.handoff = undefined;
-      bump(s);
-    }
+  // The same when its closing only reminds you of what you put off: the note says it again.
+  if (a.text && !s.ask && (s.recap || remindsYou(s))) {
+    if (s.outcome === "asks" && s.askText === a.text) settle(s);
     return;
   }
   if (a.text && s.outcome === "done") {

@@ -32,6 +32,21 @@ const closingLines = (text: string) => text.replace(/```[\s\S]*?```/g, " ").repl
 // Everything a closing is read against: the other sessions, and this one's own names.
 type Ctx = { others: Other[]; own: string[] };
 
+// A prompt of yours that starts nothing: "later" puts off what the session asked ("todavía no",
+// "not yet"), "ok" only says you read it ("ok", "gracias"). Only when that's all it says. An
+// "ok" can also be a yes, so what it answers decides (readLastTurn in src/turns.ts). Words
+// that say you did something ("listo", "ya", "done") or when ("mañana") aren't here.
+const LATER = "todavia no|aun no|ahora no|por ahora no|no por ahora|ahorita no|hoy no|luego|luego vemos|luego te digo|mas tarde|mas adelante|al rato|not yet|not now|not today|maybe later|later";
+const OKAY = "ok|okay|okey|oki|vale|va|sale|perfecto|muchas gracias|mil gracias|gracias|entendido|enterad[oa]|de acuerdo|esta bien|muy bien|bueno|excelente|genial|thanks a lot|thanks|thank you|thx|got it|great|perfect|cool|sounds good|noted|understood|alright|all right";
+const ACK = new RegExp(`^(?:(?:${LATER}|${OKAY})(?: |$))+$`);
+const PUT_OFF = new RegExp(`(?:^| )(?:${LATER})(?: |$)`);
+export function acknowledges(prompt: string): "later" | "ok" | undefined {
+  if (/^\s*[👍👌🙏]\p{Emoji_Modifier}?\s*$/u.test(prompt)) return "ok";
+  if (/[?¿]/.test(prompt)) return undefined;
+  const words = fold(prompt).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return !ACK.test(words) ? undefined : PUT_OFF.test(words) ? "later" : "ok";
+}
+
 export function classifyClosing(text: string, others: Other[] = [], own: string[] = []): Closing {
   const ctx = { others, own };
   const ask = closingQuestion(text) ?? closingRequest(text);
