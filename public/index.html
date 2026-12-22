@@ -1330,6 +1330,16 @@
     if (p.state === "sent") return [p.allow ? "Allowed" : "Denied"];
     return ["Answers: Allow, Deny", "Command-Return opens the session"];
   }
+  // A click right after one that allowed or answered, in the same place: a double click. The
+  // cards move as one is answered, so it would land on another session's button, or on the
+  // next thing this one asks, unread. The same question again is you trying once more.
+  let lastAct = null;
+  function strayClick(e) {
+    const was = lastAct;
+    const sid = e.target.closest("[data-sid]").dataset.sid, s = live.get(sid);
+    lastAct = { t: performance.now(), x: e.clientX, y: e.clientY, on: `${sid} ${s?.permit?.id ?? s?.ask ?? ""}` };
+    return !!was && was.on !== lastAct.on && e.detail > 0 && lastAct.t - was.t < 1000 && Math.hypot(e.clientX - was.x, e.clientY - was.y) < 24;
+  }
   const permitBusy = new Set();
   async function permitCard(sid, allow) {
     const p = permitOf(live.get(sid) || {});
@@ -3116,9 +3126,9 @@
     if (made) return showTask(made.dataset.showTask);
     // A permission's Allow or Deny, and a question's answer, on its card.
     const pb = e.target.closest("[data-permit]");
-    if (pb) return permitCard(pb.closest("[data-sid]").dataset.sid, pb.dataset.permit === "allow");
+    if (pb) return strayClick(e) ? undefined : permitCard(pb.closest("[data-sid]").dataset.sid, pb.dataset.permit === "allow");
     const ans = e.target.closest("[data-answer]");
-    if (ans) return answerCard(ans.closest("[data-sid]").dataset.sid, Number(ans.dataset.answer));
+    if (ans) return strayClick(e) ? undefined : answerCard(ans.closest("[data-sid]").dataset.sid, Number(ans.dataset.answer));
     const rel = e.target.closest("[data-open-sid]");
     if (rel) return openSession(rel.dataset.openSid);
     if (e.target.closest("[data-more]")) return loadHistory(false);

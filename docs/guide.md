@@ -151,11 +151,11 @@ A question that came with no buttons and that nothing can take from the card, be
 
 ### Allowing or denying a permission
 
-When a session waits on a permission, its card shows what it's for (the command, the file, the address or the search) and **Allow** and **Deny** in place of the folder. Click one and the session runs the tool or refuses it at once, and its own dialog goes away. The card says Allowing… or Denying…, then Allowed or Denied. If it can't be sent, the card says so and needs you again.
+When a session waits on a permission, its card shows what it's for (the command, the file, the address or the search) and **Allow** and **Deny** in place of the folder. Click one and the session runs the tool or refuses it at once, and its own dialog goes away. The card says Allowing… or Denying…, then Allowed or Denied. If it can't be sent, the card says so and needs you again. So does one the session still asks in its own dialog after your click, as some tools only take the answer there: the card says "Still wants permission to use" and the tool's name, and a click opens the session.
 
 This needs the [plugin](#the-plugin) in that session, 0.3.1 or later. Without it, a click opens the session. What the card shows stays in the app's memory and goes once the permission is settled. If you answer in the session's own dialog, the card keeps Allow and Deny until the tool finishes, then moves on.
 
-When several agents of one session ask at once, the card shows the oldest ask. ⌘↩ opens the session, and no shortcut allows. Questions and plans keep their own dialogs, and a permission card has no mic.
+When a session asks for several at once, the card shows the oldest; after you answer it, the card says so for two seconds and shows the next. A second click in the same place within a second does nothing on another ask, so a double click never allows another session's command as its card moves there. ⌘↩ opens the session, and no shortcut allows. Questions and plans keep their own dialogs, and a permission card has no mic.
 
 ### Dictating or writing an answer
 

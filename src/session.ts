@@ -492,6 +492,7 @@ export function apply(e: Ev) {
 
     case "PermissionRequest":
       if (lateRequest(s, e)) break; // settled before its line came
+      s.asked = { tool: e.tool, agent: e.agent, at: e.t };
       setWaiting(s, "permission", wantsPermission(e.tool), e.t, e.agent, e.agent ? undefined : e.tool);
       break;
 

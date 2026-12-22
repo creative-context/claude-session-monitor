@@ -1784,6 +1784,48 @@ try {
     at(187, { ev: "PermissionRequest", tool: "Bash" });
     await Bun.sleep(800);
     list = await state();
+    // 1750: allowed from the card, and the session asks all the same in its own dialog, as its
+    // hook line then says: it needs you again. 1751: the same, denied. 1752: allowed, with no
+    // such line: nothing more to do. 1753: denied, and the ask of the next tool comes before
+    // the line that ends the first wait: it shows with its own buttons.
+    for (const [n, tool] of [[1750, "SaveSeeds"], [1751, "SaveSeeds"], [1752, "Bash"], [1753, "Edit"]] as const) begin(n, tool);
+    const h1750 = holdPermit(1750, { id: "p1750", tool: "SaveSeeds", what: "tomato list" });
+    const h1751 = holdPermit(1751, { id: "p1751", tool: "SaveSeeds", what: "pepper list" });
+    const h1752 = holdPermit(1752, { id: "p1752", tool: "Bash", what: "make rows" });
+    const h1753 = holdPermit(1753, { id: "p1753", tool: "Edit", what: "/work/plots/beds.md" });
+    list = await until((l) => [1750, 1751, 1752, 1753].every((n) => !!find(l, n)?.permit), 2500);
+    const clicks = [await decide(1750, "p1750", true), await decide(1751, "p1751", false), await decide(1752, "p1752", true), await decide(1753, "p1753", false)].map((r) => r.status);
+    await Promise.all([h1750, h1751, h1752, h1753].map((h) => settled(h)));
+    list = await state();
+    check("permit: 1750 to 1753 answered from the card, and none needs you", clicks.every((c) => c === 204) &&
+      [1750, 1751, 1752, 1753].every((n) => find(list, n)?.permit?.state === "sent" && find(list, n)?.needsYou === false), [clicks, [1750, 1751, 1752, 1753].map((n) => find(list, n)?.permit)]);
+    for (const n of [1750, 1751]) at(n, { ev: "PermissionRequest", tool: "SaveSeeds" });
+    const next1753 = holdPermit(1753, { id: "q1753", tool: "Write", what: "/work/plots/paths.md" });
+    await Bun.sleep(200);
+    at(1753, { ev: "PreToolUse", tool: "Write", d: "Write the paths" });
+    list = await until((l) => [1750, 1751].every((n) => find(l, n)?.needsYou) && find(l, 1753)?.permit?.id === "q1753", 4000);
+    check("permit: 1750 and 1751 still asking after your answer need you again, with no buttons", [1750, 1751].every((n) => find(list, n)?.status === "waiting" &&
+      find(list, n)?.needsYou === true && find(list, n)?.wait === "Still wants permission to use SaveSeeds" && !find(list, n)?.permit), [find(list, 1750), find(list, 1751)]);
+    check("permit: 1752 allowed, with no line after it, stays as sent", find(list, 1752)?.permit?.state === "sent" && find(list, 1752)?.needsYou === false, find(list, 1752));
+    check("permit: 1753 the next tool's ask shows with its own buttons", find(list, 1753)?.permit?.what === "/work/plots/paths.md" && find(list, 1753)?.permit?.state === "held" &&
+      find(list, 1753)?.wait === "Wants permission to use Write" && find(list, 1753)?.needsYou === true && next1753.status === 0, [find(list, 1753), next1753]);
+    // 1754: two tools of one batch ask. You allow the first, which runs on: the card says so for
+    // a moment, then shows the second, which still needs you.
+    begin(1754, "Bash");
+    at(1754, { ev: "PreToolUse", tool: "Edit", d: "Edit the beds" });
+    holdPermit(1754, { id: "p1754", tool: "Bash", what: "make mulch" });
+    await Bun.sleep(50);
+    const second = holdPermit(1754, { id: "q1754", tool: "Edit", what: "/work/plots/mulch.md" });
+    list = await until((l) => !!find(l, 1754)?.permit, 2500);
+    const first1754 = find(list, 1754)?.permit?.id;
+    await decide(1754, "p1754", true);
+    list = await state();
+    check("permit: 1754 the first of two, allowed, shows what you decided first", first1754 === "p1754" && find(list, 1754)?.permit?.id === "p1754" &&
+      find(list, 1754)?.permit?.state === "sent" && find(list, 1754)?.needsYou === false, find(list, 1754));
+    list = await until((l) => find(l, 1754)?.permit?.id === "q1754", 4000);
+    check("permit: 1754 then the second, with its own words and buttons, needs you", find(list, 1754)?.permit?.what === "/work/plots/mulch.md" && find(list, 1754)?.permit?.state === "held" &&
+      find(list, 1754)?.needsYou === true && find(list, 1754)?.wait === "Wants permission to use Edit" && second.status === 0, find(list, 1754));
+    list = await state();
     check("permit: a hook line of one still open keeps the wait", find(list, 187)?.status === "waiting" && find(list, 187)?.needsYou === true, find(list, 187));
     quit.abort();
   }

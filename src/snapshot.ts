@@ -11,6 +11,7 @@ import { type Blocked, blockedWords, madeTasks, reminderView, taskList } from ".
 import { usageView } from "./usage.ts";
 import { canAnswer, sayable } from "./answers.ts";
 import { permitOf } from "./permissions.ts";
+import { wantsPermission } from "./session.ts";
 import { TOP, workedMs } from "./worked.ts";
 import { type CloudSession, cloudSessions } from "./cloud.ts";
 
@@ -141,6 +142,7 @@ export function snapshot() {
           startedAt: s.runs.get(id)?.startedAt ?? mine[0]?.startedAt,
         };
       }).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0));
+      const permit = permitOf(s, now);
       return {
         sid: s.sid,
         title: s.title || s.prompt || (s.cwd ? basename(s.cwd) : "Session"),
@@ -157,7 +159,8 @@ export function snapshot() {
         last: Math.max(s.last, ...agents.map((a) => a.lastAt)),
         tool: s.tool,
         detail: s.detail,
-        wait: s.wait,
+        // Two asked at once: the words are of the one the card shows.
+        wait: permit?.state === "held" && s.waitKind === "permission" && s.waitTool && permit.tool !== s.waitTool ? wantsPermission(permit.tool) : s.wait,
         waitKind: s.waitKind,
         recap: s.recap,
         ask: thatSession(s, unlinked(s.ask ?? s.askText)),
@@ -175,7 +178,7 @@ export function snapshot() {
         reply: (shown === "asks" || shown === "done" || shown === "error") && s.reply ? { text: s.reply.text, state: s.reply.state, said: s.reply.i < 0 || undefined } : undefined,
         // The permission it waits on, while the plugin's hook holds it: what it asks, with
         // Allow and Deny, then your decision on its way (src/permissions.ts). In memory only.
-        permit: permitOf(s, now),
+        permit,
         error: s.errorText,
         note: s.note,
         model: s.model,

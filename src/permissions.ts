@@ -27,6 +27,7 @@ const HEARD_MS = ms("CSM_PERMIT_HEARD_MS", 25_000); // a mod that asked this rec
 const GRACE_MS = ms("CSM_PERMIT_GRACE_MS", 1000); // an ask puts its session in the wait after this: one the Claude app allows by itself is over sooner
 const SHOW_MS = ms("CSM_PERMIT_SHOW_MS", 10_000); // an ask whose session can't show the wait by then (not known yet, closed) is dropped
 const GIVE_UP_MS = ms("CSM_PERMIT_GIVE_UP_MS", 20_000); // a decision no mod picked up by then wasn't sent
+const JUST_MS = ms("CSM_PERMIT_JUST_MS", 2000); // how long the card says what you decided before it shows another ask
 const GONE_MS = 60_000; // a dropped ask's ID answers 410 this long, for a round already on its way
 
 export const MAX_WHAT = 300;
@@ -43,6 +44,8 @@ type Ask = {
   seen: boolean; // its session showed the permission wait while it was here
   state: PermitState;
   allow?: boolean;
+  decided?: number; // when you clicked
+  again?: boolean; // the session asks all the same after your answer (stillAsks)
   waiter?: Waiter; // the mod's request, while it's held
   timer?: ReturnType<typeof setTimeout>; // giving up on a decision
 };
@@ -77,7 +80,8 @@ function end(a: Ask, w: Waiter, r: Response) {
 const short = (sid: string) => sid.slice(0, 8);
 let refusedAt = 0;
 function noted(a: Ask) {
-  const how = a.state === "sent" || a.state === "sending" ? (a.allow ? "allowed from the card" : "denied from the card")
+  const how = a.again ? `${a.allow ? "allowed" : "denied"} from the card, but the session still asks in its own dialog`
+    : a.state === "sent" || a.state === "sending" ? (a.allow ? "allowed from the card" : "denied from the card")
     : a.seen ? "settled in the session's dialog, or the session moved on" : "the session never showed the wait";
   console.log(`Permission ask for ${short(a.sid)} (${a.tool}${a.agent ? ", a subagent" : ""}) ended: ${how}.`);
 }
@@ -101,12 +105,20 @@ function drop(a: Ask, now: number) {
 function hand(a: Ask) {
   a.state = "sent";
   clearTimeout(a.timer);
+  if ((asks.get(a.sid)?.length ?? 0) > 1) later(a.decided! + JUST_MS + 20 - Date.now(), bumpView); // the next one shows
 }
+
+// Your answer didn't settle it: a decision the session took runs no other hook, so its
+// permission's own hook line after your click means its dialog still asks (a tool only the
+// Claude app's own card can approve, or a mod that stopped listening just then).
+const stillAsks = (s: Session, a: Ask) => a.decided !== undefined && !!s.asked && s.asked.at >= a.decided &&
+  s.asked.tool === a.tool && (s.asked.agent ?? "") === (a.agent ?? "");
 
 // Ends what's settled, in the same pass as the event that settled it (server.ts runs it on
 // every change) and on the 3 s tick: an ask whose session showed the wait and left it (the
 // tool ran or failed, the turn stopped, a new prompt, it ended or was archived), one whose
-// session never showed the wait in time, and one whose mod stopped asking. It also puts a
+// session never showed the wait in time, one whose mod stopped asking, and one you answered
+// while the session still asks, whose card then needs you again. It also puts a
 // session in the wait its ask is for (GRACE_MS).
 let checking = false;
 export function checkPermits(now = Date.now()) {
@@ -130,7 +142,17 @@ export function checkPermits(now = Date.now()) {
             inWait = true;
           }
         }
-        if (inWait) a.seen = true;
+        if (inWait && stillAsks(s!, a)) {
+          a.again = true;
+          s!.wait = `Still wants permission to use ${a.tool}`;
+          bump(s!);
+          drop(a, now);
+          changed = true;
+          continue;
+        }
+        // Its own wait, not the end of the one before: an ask can come before the line that ends
+        // that one (you denied a tool, and Claude asks for the next).
+        if (inWait && now - a.at >= GRACE_MS) a.seen = true;
         const settled = inWait
           ? a.state === "held" && !asking(a, now)
           : a.seen || now - a.at >= SHOW_MS;
@@ -146,11 +168,15 @@ export function checkPermits(now = Date.now()) {
   }
 }
 
-// What the card shows: the oldest ask its mod is asking about, or one you decided, while the
-// session shows the permission wait.
+// What the card shows while the session shows the permission wait: a decision on its way or
+// not sent, then the oldest ask its mod is asking about, then one you decided. One you just
+// decided stays a moment before the next takes its place, so a second click on Allow never
+// lands on a command you haven't read.
 export function permitOf(s: Session, now = Date.now()) {
   if (!waits(s)) return undefined;
-  const a = asks.get(s.sid)?.find((x) => x.state !== "held" || asking(x, now));
+  const list = asks.get(s.sid) ?? [];
+  const a = list.find((x) => x.state === "sending" || x.state === "failed" || (x.state === "sent" && now - x.decided! < JUST_MS)) ??
+    list.find((x) => x.state === "held" && asking(x, now)) ?? list.find((x) => x.state === "sent");
   if (!a) return undefined;
   return { id: a.id, tool: a.tool, what: a.what, state: a.state, ...(a.allow !== undefined ? { allow: a.allow } : {}) };
 }
@@ -246,6 +272,7 @@ async function decide(req: Request, sid: string): Promise<Response> {
   if (!a) return none(gone.has(`${sid} ${b.id}`) ? 409 : 404);
   if (a.state !== "held" || !waits(sessions.get(sid))) return none(409);
   a.allow = b.allow;
+  a.decided = now;
   a.state = "sending";
   noteCard(sid, now); // for Insights: decided from the card, which ends its needs-you time
   if (a.waiter) {

@@ -73,6 +73,7 @@ export type Session = {
   // Each tool's calls running now, by "agent tool", and when the last one was over (trackTools). In memory only.
   calls?: Map<string, { n: number; end: number }>;
   passed?: { tool: string; at: number }; // the main agent's tool of the last permission the plugin held that was settled elsewhere. In memory only
+  asked?: { tool?: string; agent?: string; at: number }; // its last PermissionRequest line that wasn't late. In memory only
   waitAt?: number; // when that wait began, to tell a tool started beside it from Claude moving on (in memory only)
   prompt?: string;
   recap?: string;
