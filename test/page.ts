@@ -246,7 +246,7 @@ try {
           };
           return { audit: one("data-audit"), notes: one("release-notes"), none: one("build-summary") };
         });
-        ok(m.audit?.text === "Opus 5.5" && m.audit.whole && /Runs on Opus 5\.5/.test(m.audit.label || "") && m.notes?.text === "Sonnet 5.5" && m.none === null,
+        ok(m.audit?.text === "Opus 5.6" && m.audit.whole && /Runs on Opus 5\.6/.test(m.audit.label || "") && m.notes?.text === "Sonnet 5.6" && m.none === null,
           `${tag}, scheduled: a task shows the model its runs start on, whole, and says it to VoiceOver (${JSON.stringify(m)})`);
       }
       await shot(`${view}-top`);
@@ -442,7 +442,7 @@ try {
 
   // The model beside the time, in every window size: whole in a wide card, the model gone
   // from a narrow one and then the effort's square, the time always there and nothing spilling; only
-  // the tooltip in the compact view's rows. The demo's release notes run on Opus 5.5 at
+  // the tooltip in the compact view's rows. The demo's release notes run on Opus 5.6 at
   // Extra effort with ultracode; its email copy ran in a terminal, so only the model is known.
   for (const size of SIZES) {
     const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 2 });
@@ -452,8 +452,8 @@ try {
     const tag = `${size.name}, the model`;
     const ultra = card(page, SEND);
     const m = await metaOf(ultra);
-    ok(m.tip.startsWith("Opus 5.5 · Extra effort · Ultracode · Advised by Fable 5.2 · Asks before acting\n"), `${tag}: the time's tooltip says it in words, its permission mode last (${JSON.stringify(m.tip)})`);
-    ok(m.aria.includes("Opus 5.5. Extra effort. Ultracode. Advised by Fable 5.2. Asks before acting"), `${tag}: VoiceOver says it too`);
+    ok(m.tip.startsWith("Opus 5.6 · Extra effort · Ultracode · Advised by Fable 5.2 · Asks before acting\n"), `${tag}: the time's tooltip says it in words, its permission mode last (${JSON.stringify(m.tip)})`);
+    ok(m.aria.includes("Opus 5.6. Extra effort. Ultracode. Advised by Fable 5.2. Asks before acting"), `${tag}: VoiceOver says it too`);
     // The permission mode: a word in a 1 px box, last, only on a card whose mode isn't the one
     // most sessions use (the demo's: Ask). The tooltip and VoiceOver always say it.
     ok(!m.pm, `${tag}: a session in the usual mode shows no mode`);
@@ -475,10 +475,10 @@ try {
     ok(uc.text === "UC" && !uc.svg && uc.line, `${tag}: ultracode is UC in a tag drawn in a line (${JSON.stringify(uc)})`);
     ok((await ultra.locator(".msep").evaluate((el) => el.textContent)) === "", `${tag}: no dot between the model and the time`);
     const term = await metaOf(card(page, "Onboarding email copy"));
-    ok(term.tip.startsWith("Sonnet 5.5") && !term.tip.includes("effort") && !term.tip.includes("Ultracode"), `${tag}: a terminal session's tooltip has no effort or ultracode`);
+    ok(term.tip.startsWith("Sonnet 5.6") && !term.tip.includes("effort") && !term.tip.includes("Ultracode"), `${tag}: a terminal session's tooltip has no effort or ultracode`);
     // With --edge, "Rename the billing helpers" has every tag and its last reply ran in fast mode.
     const fast = await metaOf(card(page, "Rename the billing helpers"));
-    ok(fast.tip.split("\n")[0] === "Opus 5.5 · Fast mode · High effort · Ultracode · Advised by Fable 5.2 · Asks before acting" && fast.aria.includes("Opus 5.5. Fast mode. High effort"), `${tag}: fast mode in the tooltip and for VoiceOver, after the model (${JSON.stringify(fast.tip.split("\n")[0])})`);
+    ok(fast.tip.split("\n")[0] === "Opus 5.6 · Fast mode · High effort · Ultracode · Advised by Fable 5.2 · Asks before acting" && fast.aria.includes("Opus 5.6. Fast mode. High effort"), `${tag}: fast mode in the tooltip and for VoiceOver, after the model (${JSON.stringify(fast.tip.split("\n")[0])})`);
     ok(!m.tip.includes("Fast mode") && !term.tip.includes("Fast mode"), `${tag}: no fast mode where the replies don't say it`);
     const none = await metaOf(card(page, "Upgrade the payments SDK"));
     ok(!none.any && !none.tip.includes("Opus"), `${tag}: a session with no known model shows none`);
@@ -538,7 +538,7 @@ try {
   // here and checked on the computed transform. A wide, short 1568 × 324 window, at 1×, at 2×
   // and at 1× with --csm-scale 1.25 (a 125% zoom). As a card narrows, the model's name goes first,
   // then the effort, then the advisor, then all of it. The demo: the release notes have the
-  // full row (Opus 5.5 X UC F), the checkout fix has its F, and the pricing FAQ (with --edge) ran in a terminal: its model and an O only.
+  // full row (Opus 5.6 X UC F), the checkout fix has its F, and the pricing FAQ (with --edge) ran in a terminal: its model and an O only.
   {
     const INK: Record<string, number> = { "eff L": 0.5, "eff M": 0.25, "eff H": 0.25, "eff X": 0.25, "eff MAX": 0.5, "uc UC": 0.5, "advr F": 0.5, "advr O": 0.25, "advr S": 0.25, "advr H": 0.25 };
     // Screen pixels each letter goes up, by the scale (the table's rounding, written out).
@@ -568,7 +568,7 @@ try {
       const drawn = scale * zoom;
       const tag = `advisor at ${zoom !== 1 ? `${scale}× zoomed ${zoom}` : `${scale}×`}, 1568 × 324`;
       const full = card(page, SEND);
-      ok(JSON.stringify(await parts(full)) === JSON.stringify(["mdl:Opus 5.5", "eff:X", "uc:UC", "advr:F"]), `${tag}: the release notes' row is the model, X, UC, then the advisor's F (${JSON.stringify(await parts(full))})`);
+      ok(JSON.stringify(await parts(full)) === JSON.stringify(["mdl:Opus 5.6", "eff:X", "uc:UC", "advr:F"]), `${tag}: the release notes' row is the model, X, UC, then the advisor's F (${JSON.stringify(await parts(full))})`);
       const chip = await chipOf(full);
       ok(chip.w === 16 && chip.h === 16 && chip.border === "1px solid" && chip.round && chip.size === "9.5px" && chip.weight === "700" && chip.sameColor && chip.inI,
         `${tag}: the chip is a 16 × 16 circle in a 1 px line, 9.5 px bold, the tags' color (${JSON.stringify(chip)})`);
@@ -594,10 +594,10 @@ try {
       await page.screenshot({ path: sx("frame") });
       await full.screenshot({ path: sx("full-row") });
 
-      // A model and the chip only: the pricing FAQ, in a terminal, advised by Opus 5.5.
+      // A model and the chip only: the pricing FAQ, in a terminal, advised by Opus 5.6.
       const faq = card(page, FAQ);
       ok(JSON.stringify(await parts(faq)) === JSON.stringify(["mdl:Haiku 4.5", "advr:O"]), `${tag}: a terminal session shows its model and the chip only (${JSON.stringify(await parts(faq))})`);
-      { const tp = (await metaOf(faq)).tip; ok(tp.split("\n")[0] === "Haiku 4.5 · Advised by Opus 5.5 · Asks before acting", `${tag}: its tooltip says "Haiku 4.5 · Advised by Opus 5.5 · Asks before acting" (${JSON.stringify(tp)})`); }
+      { const tp = (await metaOf(faq)).tip; ok(tp.split("\n")[0] === "Haiku 4.5 · Advised by Opus 5.6 · Asks before acting", `${tag}: its tooltip says "Haiku 4.5 · Advised by Opus 5.6 · Asks before acting" (${JSON.stringify(tp)})`); }
       await faq.screenshot({ path: sx("model-only") });
 
       if (scale === 1 && zoom === 1) {

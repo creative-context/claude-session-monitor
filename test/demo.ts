@@ -157,7 +157,7 @@ const auditRun = s;
 // A session in a terminal: no app file, so its model is the one of its last reply.
 const onboarding = id();
 const tpMail = join(dir, `${onboarding}.jsonl`);
-writeFileSync(tpMail, JSON.stringify({ type: "assistant", message: { model: "claude-sonnet-5-5", content: [{ type: "text", text: "The draft is ready." }] } }) + "\n");
+writeFileSync(tpMail, JSON.stringify({ type: "assistant", message: { model: "claude-sonnet-5-6", content: [{ type: "text", text: "The draft is ready." }] } }) + "\n");
 ev(onboarding, now - 32 * MIN, { ev: "UserPromptSubmit", prompt: "Onboarding email copy", cwd: project("marketing-site"), tp: tpMail });
 closeTurn(onboarding, project("marketing-site"), now - 26 * MIN,
   "Wrote three subject lines and a short body. The draft is in emails/onboarding.md.");
@@ -237,7 +237,7 @@ answering.set(side, { cwd: project("web-app"), recap: "The test reproduces the r
 listening.push(side);
 writeFileSync(join(appDir, "local_checkout.json"), JSON.stringify({
   sessionId: "local_checkout", cliSessionId: checkout, title: "Fix the flaky checkout test", originCwd: project("web-app"),
-  createdAt: now - 14 * MIN, lastActivityAt: now - 20_000, model: "claude-sonnet-5-5", effort: "medium",
+  createdAt: now - 14 * MIN, lastActivityAt: now - 20_000, model: "claude-sonnet-5-6", effort: "medium",
 }));
 writeFileSync(join(appDir, "local_side.json"), JSON.stringify({
   sessionId: "local_side", cliSessionId: side, title: "Write the cart race regression test", originCwd: project("web-app"),
@@ -247,7 +247,7 @@ writeFileSync(join(appDir, "local_side.json"), JSON.stringify({
 // The model and effort a session runs with, as the app's file keeps them.
 writeFileSync(join(appDir, "local_login.json"), JSON.stringify({
   sessionId: "local_login", cliSessionId: loginFix, title: "Fix the login redirect loop", originCwd: project("web-app"),
-  createdAt: now - 10 * MIN, lastActivityAt: now - 4 * MIN, model: "claude-opus-5-5", effort: "high",
+  createdAt: now - 10 * MIN, lastActivityAt: now - 4 * MIN, model: "claude-opus-5-6", effort: "high",
 }));
 const taskFile: any[] = [];
 let runFiles = 0;
@@ -267,12 +267,12 @@ function runOf(sid: string, taskId: string, title: string, cwd: string, at: numb
 }
 
 // Its last run asks you something (the release notes card above).
-task("release-notes", "Weekly release notes", "0 16 * * 5", project("docs"), { lastFor: prev("0 16 * * 5"), model: "claude-sonnet-5-5" });
+task("release-notes", "Weekly release notes", "0 16 * * 5", project("docs"), { lastFor: prev("0 16 * * 5"), model: "claude-sonnet-5-6" });
 runOf(releaseRun, "release-notes", "Release notes for 2.4", project("docs"), now - 15 * MIN,
-  { model: "claude-opus-5-5", effort: "xhigh", sessionSettings: { ultracode: true } });
+  { model: "claude-opus-5-6", effort: "xhigh", sessionSettings: { ultracode: true } });
 // Running right now (the workflow above).
-task("data-audit", "Nightly data audit", "0 2 * * *", project("analytics"), { lastFor: prev("0 2 * * *"), model: "claude-opus-5-5" });
-runOf(auditRun, "data-audit", "Nightly data audit", project("analytics"), now - 22 * MIN, { model: "claude-opus-5-5", effort: "high" });
+task("data-audit", "Nightly data audit", "0 2 * * *", project("analytics"), { lastFor: prev("0 2 * * *"), model: "claude-opus-5-6" });
+runOf(auditRun, "data-audit", "Nightly data audit", project("analytics"), now - 22 * MIN, { model: "claude-opus-5-6", effort: "high" });
 // Ran fine, three times.
 const builds = "30 10 * * 1-5";
 let at = prev(builds);
@@ -331,11 +331,11 @@ if (EDGE) {
   s = id();
   const tpAdvised = join(dir, `${s}.jsonl`);
   rows(tpAdvised, [
-    { type: "user", message: { content: "Sketch the pricing page FAQ" } }, advisorOn("claude-opus-5-5"),
-    { type: "assistant", advisorModel: "claude-opus-5-5", message: { model: "claude-haiku-4-5", content: [{ type: "server_tool_use", id: "srvtoolu_demo_pf", name: "advisor", input: {} }] } },
-    { type: "assistant", advisorModel: "claude-opus-5-5", message: { model: "claude-haiku-4-5", content: [{ type: "advisor_tool_result", tool_use_id: "srvtoolu_demo_pf", content: "" }],
-      usage: { iterations: [{ type: "message" }, { type: "advisor_message", model: "claude-opus-5-5" }] } } },
-    { type: "assistant", advisorModel: "claude-opus-5-5", message: { model: "claude-haiku-4-5", content: [{ type: "text", text: "The FAQ draft is ready." }] } },
+    { type: "user", message: { content: "Sketch the pricing page FAQ" } }, advisorOn("claude-opus-5-6"),
+    { type: "assistant", advisorModel: "claude-opus-5-6", message: { model: "claude-haiku-4-5", content: [{ type: "server_tool_use", id: "srvtoolu_demo_pf", name: "advisor", input: {} }] } },
+    { type: "assistant", advisorModel: "claude-opus-5-6", message: { model: "claude-haiku-4-5", content: [{ type: "advisor_tool_result", tool_use_id: "srvtoolu_demo_pf", content: "" }],
+      usage: { iterations: [{ type: "message" }, { type: "advisor_message", model: "claude-opus-5-6" }] } } },
+    { type: "assistant", advisorModel: "claude-opus-5-6", message: { model: "claude-haiku-4-5", content: [{ type: "text", text: "The FAQ draft is ready." }] } },
   ]);
   ev(s, now - 80 * MIN, { ev: "UserPromptSubmit", prompt: "Sketch the pricing page FAQ", cwd: project("marketing-site"), tp: tpAdvised });
   closeTurn(s, project("marketing-site"), now - 78 * MIN, "Drafted eight questions with short answers in pricing/faq.md.");
@@ -346,11 +346,11 @@ if (EDGE) {
   const tpFast = join(dir, `${s}.jsonl`);
   rows(tpFast, [
     { type: "user", message: { content: "Rename the billing helpers" } }, advisorOn(),
-    { type: "assistant", message: { model: "claude-opus-5-5", usage: { speed: "fast" }, content: [{ type: "text", text: "Renamed them and updated the imports." }] } },
+    { type: "assistant", message: { model: "claude-opus-5-6", usage: { speed: "fast" }, content: [{ type: "text", text: "Renamed them and updated the imports." }] } },
   ]);
   writeFileSync(join(appDir, "local_fast.json"), JSON.stringify({
     sessionId: "local_fast", cliSessionId: s, title: "Rename the billing helpers", originCwd: project("web-app"),
-    createdAt: now - 85 * MIN, lastActivityAt: now - 83 * MIN, model: "claude-opus-5-5", effort: "high", sessionSettings: { ultracode: true },
+    createdAt: now - 85 * MIN, lastActivityAt: now - 83 * MIN, model: "claude-opus-5-6", effort: "high", sessionSettings: { ultracode: true },
   }));
   ev(s, now - 84 * MIN, { ev: "UserPromptSubmit", prompt: "Rename the billing helpers", cwd: project("web-app"), tp: tpFast });
   closeTurn(s, project("web-app"), now - 83 * MIN, "Renamed the four helpers in billing/ and updated their imports.");
@@ -551,7 +551,7 @@ if (ANATOMY) {
   ev(plan, now - 7 * MIN, { ev: "PostToolUse", tool: "mcp__scheduled-tasks__create_scheduled_task", x: { task: "nightly-run" }, cwd });
   task("nightly-run", "Nightly run", "0 2 * * *", cwd, { created: now - 7 * MIN });
   // A reply with no text, so how their turn ended reads the same.
-  rows(join(dir, `${releaseRun}.jsonl`), [{ type: "assistant", message: { model: "claude-opus-5-5", usage: { speed: "fast" }, content: [] } }]);
+  rows(join(dir, `${releaseRun}.jsonl`), [{ type: "assistant", message: { model: "claude-opus-5-6", usage: { speed: "fast" }, content: [] } }]);
   const keep = new Set([releaseRun, checkout, plan]);
   const lines = readFileSync(log, "utf8").split("\n").filter((l) => l && keep.has(JSON.parse(l).sid));
   writeFileSync(log, lines.join("\n") + "\n");
@@ -616,7 +616,10 @@ if (ANATOMY) {
   const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)];
   const sids = [...new Set(readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).sid as string))];
   const names = ["web-app", "infra", "analytics", "billing-api", "docs", "marketing-site", "cli"], weights = [6, 4, 3, 2, 2, 1, 1];
-  const models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5-20251001"]; // one dated ID: its name is still Haiku 4.5
+  // The last three weeks on the newest models, the weeks before on the ones they replaced, so
+  // Insights lists two of a family in its color. One dated ID: its name is still Haiku 4.5.
+  const models = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-4-5-20251001"];
+  const before = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5-20251001"], switched = at0 - 21 * 86_400_000;
   const efforts = ["high", "high", "xhigh", "medium", "max", "low", "none"];
   const add = db.prepare("INSERT INTO hours (hour, k, v) VALUES (?1, ?2, ?3) ON CONFLICT (hour, k) DO UPDATE SET v = v + excluded.v");
   const max = db.prepare("INSERT INTO hours (hour, k, v) VALUES (?1, ?2, ?3) ON CONFLICT (hour, k) DO UPDATE SET v = max(v, excluded.v)");
@@ -636,7 +639,7 @@ if (ANATOMY) {
         work += ms; longest = Math.max(longest, ms);
         let r = rnd() * weights.reduce((a, b) => a + b, 0), j = 0;
         while ((r -= weights[j]) > 0) j++;
-        const model = rnd() < 0.65 ? models[0] : rnd() < 0.8 ? models[1] : models[2];
+        const set = h < switched ? before : models, model = rnd() < 0.65 ? set[0] : rnd() < 0.8 ? set[1] : set[2];
         add.run(h, `proj:${names[j]}`, ms); add.run(h, `eff:${pick(efforts)}`, ms); add.run(h, `model:${model}`, ms);
         if (rnd() < 0.2) add.run(h, "fast", ms);
         if (rnd() < 0.15) add.run(h, "ultra", ms);
